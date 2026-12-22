@@ -20,8 +20,8 @@ test('normal flow: local steps, pause, submit from a fresh call, and no rerun of
   await put(workspace, 'data/a.txt', noteA)
   await put(workspace, 'data/b.txt', noteB)
   await put(workspace, 'scripts/bump.mjs', bumpScript())
-  await put(workspace, '.local-workflow/workflows/templates/local.md', 'Draft for {{inputs.title}}\n{{steps.pre.text}}')
-  await put(workspace, '.local-workflow/workflows/templates/final.md', [
+  await put(workspace, '.generic-workflow/workflows/templates/local.md', 'Draft for {{inputs.title}}\n{{steps.pre.text}}')
+  await put(workspace, '.generic-workflow/workflows/templates/final.md', [
     '# {{inputs.title}}', '', 'AGENT={{agent}}', 'PRE={{steps.pre.text}}', 'POST={{steps.post.text}}',
     'COUNT={{inputs.count}}', '',
   ].join('\n'))
@@ -54,8 +54,8 @@ test('normal flow: local steps, pause, submit from a fresh call, and no rerun of
   assert.match(first.text, /title=Test Notes;count=2/)
   assert.ok(!first.text.includes(SECRET), 'secret input must not reach the model result')
   assert.match(first.text, /\[REDACTED\]/)
-  assert.equal(await readText(workspace, `.local-workflow/runs/${first.runId}/pre.count`), '1')
-  await assert.rejects(fs.access(path.join(workspace, '.local-workflow', 'runs', first.runId, 'post.count')), { code: 'ENOENT' })
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${first.runId}/pre.count`), '1')
+  await assert.rejects(fs.access(path.join(workspace, '.generic-workflow', 'runs', first.runId, 'post.count')), { code: 'ENOENT' })
 
   let state = await inspectRun(workspace, first.runId)
   assert.equal(state.status, 'awaiting_agent')
@@ -73,31 +73,31 @@ test('normal flow: local steps, pause, submit from a fresh call, and no rerun of
     bytesIn: conditionSum(state, 'bytesIn'), linesIn: conditionSum(state, 'linesIn'),
     bytesOut: conditionSum(state, 'bytesOut'), linesOut: conditionSum(state, 'linesOut'),
   })
-  const safePreLog = await readText(workspace, `.local-workflow/runs/${first.runId}/logs/pre.stdout.log`)
+  const safePreLog = await readText(workspace, `.generic-workflow/runs/${first.runId}/logs/pre.stdout.log`)
   assert.match(safePreLog, /pre count=1/)
   assert.match(safePreLog, /\[REDACTED\]/)
   assert.ok(!safePreLog.includes(SECRET), 'declared secret must be redacted from logs')
-  assert.ok(!(await readText(workspace, `.local-workflow/runs/${first.runId}/agent-prompt.md`)).includes(SECRET))
+  assert.ok(!(await readText(workspace, `.generic-workflow/runs/${first.runId}/agent-prompt.md`)).includes(SECRET))
 
   // Simulate a new session: only the durable runId is carried over.
   const resumed = await getRunStatus({ workspace, runId: first.runId, maxBytes: 4096 })
   assert.equal(resumed.status, 'awaiting_agent')
   assert.match(resumed.text, /Review Test Notes/)
-  assert.equal(await readText(workspace, `.local-workflow/runs/${first.runId}/pre.count`), '1', 'pre-agent command must not rerun on status')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${first.runId}/pre.count`), '1', 'pre-agent command must not rerun on status')
 
   const second = await submitRun({ workspace, runId: first.runId, result: 'A useful synthesis.', maxBytes: 4096 })
   assert.equal(second.status, 'completed')
   assert.ok(utf8Bytes(second.text) <= 4096)
-  assert.match(second.text, new RegExp(`output: \\.local-workflow/runs/${first.runId}/final\\.md`))
-  const finalText = await readText(workspace, `.local-workflow/runs/${first.runId}/final.md`)
+  assert.match(second.text, new RegExp(`output: \\.generic-workflow/runs/${first.runId}/final\\.md`))
+  const finalText = await readText(workspace, `.generic-workflow/runs/${first.runId}/final.md`)
   assert.match(finalText, /^# Test Notes/m)
   assert.match(finalText, /AGENT=A useful synthesis\./)
   assert.match(finalText, /pre count=1/)
   assert.match(finalText, /post count=1/)
   assert.match(finalText, /COUNT=2/)
   assert.ok(!finalText.includes(SECRET))
-  assert.equal(await readText(workspace, `.local-workflow/runs/${first.runId}/pre.count`), '1', 'completed pre-agent command must not rerun after submit')
-  assert.equal(await readText(workspace, `.local-workflow/runs/${first.runId}/post.count`), '1')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${first.runId}/pre.count`), '1', 'completed pre-agent command must not rerun after submit')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${first.runId}/post.count`), '1')
 
   state = await inspectRun(workspace, first.runId)
   assert.equal(state.status, 'completed')
@@ -113,8 +113,8 @@ test('normal flow: local steps, pause, submit from a fresh call, and no rerun of
   const duplicate = await submitRun({ workspace, runId: first.runId, result: 'Different answer must be ignored.', maxBytes: 4096 })
   assert.equal(duplicate.status, 'completed')
   assert.match(duplicate.text, /note: result ignored because the run was already completed/)
-  assert.match(await readText(workspace, `.local-workflow/runs/${first.runId}/final.md`), /AGENT=A useful synthesis\./)
-  assert.equal(await readText(workspace, `.local-workflow/runs/${first.runId}/post.count`), '1', 'idempotent submit must not rerun post-local steps')
+  assert.match(await readText(workspace, `.generic-workflow/runs/${first.runId}/final.md`), /AGENT=A useful synthesis\./)
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${first.runId}/post.count`), '1', 'idempotent submit must not rerun post-local steps')
 })
 
 function conditionSum(state, key) {
@@ -138,7 +138,7 @@ test('input validation: required, type, unknown, malformed workflow, and bad sub
   await assert.rejects(() => startRun({ workspace, workflow: 'checked', inputs: { title: 'ok', surprise: 1 } }), { code: 'INPUT_UNKNOWN' })
   await assert.rejects(() => startRun({ workspace, workflow: 'checked', inputs: 'not-an-object' }), { code: 'INPUT_INVALID' })
   await assert.rejects(() => startRun({ workspace, workflow: 'checked', inputs: { title: 123 } }), { code: 'INPUT_INVALID' })
-  assert.deepEqual(await fs.readdir(path.join(workspace, '.local-workflow', 'runs')).catch(() => []), [], 'invalid inputs must not create a run')
+  assert.deepEqual(await fs.readdir(path.join(workspace, '.generic-workflow', 'runs')).catch(() => []), [], 'invalid inputs must not create a run')
 
   const valid = await startRun({ workspace, workflow: 'checked', inputs: { title: 'Hello', ratio: 1.5, enabled: false } })
   assert.equal(valid.status, 'awaiting_agent')
@@ -201,14 +201,14 @@ test('a failed command is explicit and retry reruns only that step', async (t) =
   assert.equal(state.steps[1].error.code, 'COMMAND_FAILED')
   assert.equal(state.steps[1].metrics.exitCode, 7)
   assert.equal(state.steps[2].status, 'pending')
-  const stdoutLog = await readText(workspace, `.local-workflow/runs/${failed.runId}/logs/flaky.stdout.log`)
-  const stderrLog = await readText(workspace, `.local-workflow/runs/${failed.runId}/logs/flaky.stderr.log`)
+  const stdoutLog = await readText(workspace, `.generic-workflow/runs/${failed.runId}/logs/flaky.stdout.log`)
+  const stderrLog = await readText(workspace, `.generic-workflow/runs/${failed.runId}/logs/flaky.stderr.log`)
   assert.match(stdoutLog, /ordinary stdout remains visible/)
   assert.match(stdoutLog, /\[REDACTED\]/)
   assert.ok(!stdoutLog.includes(SECRET) && !stderrLog.includes(SECRET), 'declared secret must not appear in logs')
   assert.ok(!stdoutLog.includes('sk-1234567890abcdef'), 'common key shapes must be redacted')
   assert.match(stderrLog, /flaky failed/)
-  assert.equal(await readText(workspace, `.local-workflow/runs/${failed.runId}/flaky.count`), '1')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${failed.runId}/flaky.count`), '1')
 
   const ignored = await getRunStatus({ workspace, runId: failed.runId, maxBytes: 1024 })
   assert.equal(ignored.status, 'failed')
@@ -216,16 +216,16 @@ test('a failed command is explicit and retry reruns only that step', async (t) =
   const retried = await retryRun({ workspace, runId: failed.runId, maxBytes: 1024 })
   assert.equal(retried.status, 'awaiting_agent')
   assert.match(retried.text, /Say ok after local recovery/)
-  assert.equal(await readText(workspace, `.local-workflow/runs/${failed.runId}/pre.count`), '1', 'successful step before failure must not rerun')
-  assert.equal(await readText(workspace, `.local-workflow/runs/${failed.runId}/flaky.count`), '2')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${failed.runId}/pre.count`), '1', 'successful step before failure must not rerun')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${failed.runId}/flaky.count`), '2')
   state = await inspectRun(workspace, failed.runId)
   assert.equal(state.steps[0].attempts, 1)
   assert.equal(state.steps[1].attempts, 2)
   assert.equal(state.status, 'awaiting_agent')
   const done = await submitRun({ workspace, runId: failed.runId, result: 'ok', maxBytes: 1024 })
   assert.equal(done.status, 'completed')
-  assert.equal(await readText(workspace, `.local-workflow/runs/${failed.runId}/pre.count`), '1')
-  assert.equal(await readText(workspace, `.local-workflow/runs/${failed.runId}/post.count`), '1')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${failed.runId}/pre.count`), '1')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${failed.runId}/post.count`), '1')
   state = await inspectRun(workspace, failed.runId)
   assert.deepEqual(state.usage.calls.map((call) => call.action), ['start', 'status', 'retry', 'submit'])
 })
@@ -257,9 +257,9 @@ test('a failure after submit keeps the answer and retry runs only the failed pos
   const failed = await submitRun({ workspace, runId: paused.runId, result: 'keep me', maxBytes: 1024 })
   assert.equal(failed.status, 'failed')
   assert.match(failed.text, /failedStep: gate/)
-  assert.equal(await readText(workspace, `.local-workflow/runs/${paused.runId}/pre.count`), '1')
-  assert.equal(await readText(workspace, `.local-workflow/runs/${paused.runId}/gate.count`), '1')
-  await assert.rejects(fs.access(path.join(workspace, '.local-workflow', 'runs', paused.runId, 'saved.txt')), { code: 'ENOENT' })
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${paused.runId}/pre.count`), '1')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${paused.runId}/gate.count`), '1')
+  await assert.rejects(fs.access(path.join(workspace, '.generic-workflow', 'runs', paused.runId, 'saved.txt')), { code: 'ENOENT' })
   let state = await inspectRun(workspace, paused.runId)
   assert.equal(state.agent.submitted, true)
   assert.equal(state.steps[2].status, 'failed')
@@ -267,13 +267,13 @@ test('a failure after submit keeps the answer and retry runs only the failed pos
   const retried = await retryRun({ workspace, runId: paused.runId, maxBytes: 1024 })
   assert.equal(retried.status, 'completed')
   assert.match(retried.text, /answer=keep me/)
-  assert.equal(await readText(workspace, `.local-workflow/runs/${paused.runId}/pre.count`), '1')
-  assert.equal(await readText(workspace, `.local-workflow/runs/${paused.runId}/gate.count`), '2')
-  assert.equal(await readText(workspace, `.local-workflow/runs/${paused.runId}/saved.txt`), 'answer=keep me')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${paused.runId}/pre.count`), '1')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${paused.runId}/gate.count`), '2')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${paused.runId}/saved.txt`), 'answer=keep me')
   state = await inspectRun(workspace, paused.runId)
   assert.equal(state.agent.submitted, true)
   assert.equal(state.usage.calls.length, 3)
-  assert.match((await readText(workspace, `.local-workflow/runs/${paused.runId}/logs/gate.stdout.log`)), /gate passed on attempt 2/)
+  assert.match((await readText(workspace, `.generic-workflow/runs/${paused.runId}/logs/gate.stdout.log`)), /gate passed on attempt 2/)
 })
 
 test('same run cannot be advanced concurrently; the loser gets RUN_BUSY', async (t) => {
@@ -295,7 +295,7 @@ test('same run cannot be advanced concurrently; the loser gets RUN_BUSY', async 
     ],
   })
   const paused = await startRun({ workspace, workflow: 'slow', inputs: {} })
-  const lockPath = path.join(workspace, '.local-workflow', 'runs', paused.runId, 'lock.json')
+  const lockPath = path.join(workspace, '.generic-workflow', 'runs', paused.runId, 'lock.json')
   const first = submitRun({ workspace, runId: paused.runId, result: 'one answer', maxBytes: 1024 })
   await waitFor(async () => fs.access(lockPath).then(() => true, () => false))
   await assert.rejects(() => submitRun({ workspace, runId: paused.runId, result: 'racing answer', maxBytes: 1024 }), (error) => {
@@ -306,7 +306,7 @@ test('same run cannot be advanced concurrently; the loser gets RUN_BUSY', async 
   await assert.rejects(() => getRunStatus({ workspace, runId: paused.runId }), { code: 'RUN_BUSY' })
   const winner = await first
   assert.equal(winner.status, 'completed')
-  assert.equal(await readText(workspace, `.local-workflow/runs/${paused.runId}/slow.count`), '1')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${paused.runId}/slow.count`), '1')
   const state = await inspectRun(workspace, paused.runId)
   assert.equal(state.usage.calls.filter((call) => call.action === 'submit').length, 1)
   await assert.rejects(fs.access(lockPath), { code: 'ENOENT' }, 'lock is released after the call')
@@ -323,11 +323,11 @@ test('an interrupted running state is preserved and becomes explicitly retryable
     ],
   })
   const paused = await startRun({ workspace, workflow: 'interruptible', inputs: {} })
-  const statePath = path.join(workspace, '.local-workflow', 'runs', paused.runId, 'state.json')
+  const statePath = path.join(workspace, '.generic-workflow', 'runs', paused.runId, 'state.json')
   // Simulate a process stopping after the durable "running" write but before
   // the post-agent command completed. The lock is already gone in this fixture.
   const crashed = JSON.parse(await fs.readFile(statePath, 'utf8'))
-  await put(workspace, `.local-workflow/runs/${paused.runId}/agent-result.md`, 'answer kept before the crash')
+  await put(workspace, `.generic-workflow/runs/${paused.runId}/agent-result.md`, 'answer kept before the crash')
   crashed.status = 'running'
   crashed.pc = 2
   crashed.agent.submitted = true
@@ -339,7 +339,7 @@ test('an interrupted running state is preserved and becomes explicitly retryable
   assert.match(recovered.text, /error: INTERRUPTED/)
   const retried = await retryRun({ workspace, runId: paused.runId })
   assert.equal(retried.status, 'completed')
-  assert.equal(await readText(workspace, `.local-workflow/runs/${paused.runId}/pre.count`), '1')
-  assert.equal(await readText(workspace, `.local-workflow/runs/${paused.runId}/post.count`), '1')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${paused.runId}/pre.count`), '1')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${paused.runId}/post.count`), '1')
   assert.equal((await sleep(1), await inspectRun(workspace, paused.runId)).status, 'completed')
 })

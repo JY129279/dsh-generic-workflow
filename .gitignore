@@ -1,6 +1,6 @@
 node_modules/
-.local-workflow/runs/
-**/.local-workflow/runs/
+.generic-workflow/runs/
+**/.generic-workflow/runs/
 test/.tmp/
 bench/.work/
 *.tgz

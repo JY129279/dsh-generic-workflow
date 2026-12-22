@@ -43,7 +43,7 @@ test('path traversal and reserved internal paths are rejected before writes esca
     ['write-absolute', { steps: [{ id: 'think', type: 'agent', prompt: 'x' }, { id: 'out', type: 'write', to: path.join(parent, 'escape-absolute.txt'), content: 'bad' }] }],
     ['render-template-up', { steps: [{ id: 'think', type: 'agent', prompt: 'x' }, { id: 'out', type: 'render', template: '../../outside.md', to: 'ok.md' }] }],
     ['collect-up', { steps: [{ id: 'in', type: 'collect', from: '../', to: 'collected.md' }, { id: 'think', type: 'agent', prompt: 'x' }] }],
-    ['collect-internal', { steps: [{ id: 'in', type: 'collect', from: '.local-workflow/workflows', to: 'collected.md' }, { id: 'think', type: 'agent', prompt: 'x' }] }],
+    ['collect-internal', { steps: [{ id: 'in', type: 'collect', from: '.generic-workflow/workflows', to: 'collected.md' }, { id: 'think', type: 'agent', prompt: 'x' }] }],
     ['context-state', { steps: [{ id: 'think', type: 'agent', prompt: 'x', context: ['state.json'] }] }],
     ['context-logs', { steps: [{ id: 'think', type: 'agent', prompt: 'x', context: ['logs/a.log'] }] }],
     ['prompt-up', { steps: [{ id: 'think', type: 'agent', promptFile: '../../../outside.md' }] }],
@@ -59,7 +59,7 @@ test('path traversal and reserved internal paths are rejected before writes esca
     )
   }
   for (const name of escapedFiles) await assert.rejects(fs.access(path.join(parent, name)), { code: 'ENOENT' })
-  await assert.rejects(fs.access(path.join(workspace, '.local-workflow', 'runs')), { code: 'ENOENT' }, 'invalid recipe is rejected before a run directory is allocated')
+  await assert.rejects(fs.access(path.join(workspace, '.generic-workflow', 'runs')), { code: 'ENOENT' }, 'invalid recipe is rejected before a run directory is allocated')
   await assert.rejects(() => getRunStatus({ workspace, runId: '../anything' }), { code: 'RUN_ID_INVALID' })
   await assert.rejects(() => submitRun({ workspace, runId: '../../anything', result: 'x' }), { code: 'RUN_ID_INVALID' })
   await assert.rejects(() => retryRun({ workspace, runId: '..\\anything' }), { code: 'RUN_ID_INVALID' })
@@ -92,7 +92,7 @@ test('symlinked sources and run roots cannot redirect engine reads or writes out
   assert.match(result.text, /error: PATH_ESCAPE/)
   const state = await inspectRun(workspace, result.runId)
   assert.equal(state.error.code, 'PATH_ESCAPE')
-  await assert.rejects(fs.access(path.join(workspace, '.local-workflow', 'runs', result.runId, 'collected.md')), { code: 'ENOENT' })
+  await assert.rejects(fs.access(path.join(workspace, '.generic-workflow', 'runs', result.runId, 'collected.md')), { code: 'ENOENT' })
   assert.equal(await readText(outside, 'private.txt'), 'material outside the allowed root\n')
 })
 
@@ -138,7 +138,7 @@ test('a pre-existing runs symlink to outside is rejected before any directory is
   const outside = await makeWorkspace(t, 'outside-runs-')
   await writeWorkflow(workspace, 'simple', { steps: [{ id: 'think', type: 'agent', prompt: 'x' }] })
   try {
-    await fs.symlink(outside, path.join(workspace, '.local-workflow', 'runs'), 'junction')
+    await fs.symlink(outside, path.join(workspace, '.generic-workflow', 'runs'), 'junction')
   } catch (error) {
     if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
       t.skip(`directory links unavailable here: ${error.code}`)
@@ -163,7 +163,7 @@ test('agent maxBytes and tool maxBytes bound prompts and previews without corrup
   assert.equal(smallToolCap.status, 'awaiting_agent')
   assert.equal(smallToolCap.truncated, true)
   assert.ok(utf8Bytes(smallToolCap.text) <= 300)
-  assert.match(smallToolCap.text, /\[truncated: kept \d+ of \d+ bytes; full text: \.local-workflow\/runs\/.+agent-prompt\.md\]/)
+  assert.match(smallToolCap.text, /\[truncated: kept \d+ of \d+ bytes; full text: \.generic-workflow\/runs\/.+agent-prompt\.md\]/)
   assert.ok(smallToolCap.text.startsWith('status: awaiting_agent\nrunId: '))
   assert.ok(!smallToolCap.text.includes('\uFFFD'))
   let state = await inspectRun(workspace, smallToolCap.runId)
@@ -171,7 +171,7 @@ test('agent maxBytes and tool maxBytes bound prompts and previews without corrup
   assert.equal(think.maxBytes, 512)
   assert.equal(think.metrics.promptBytes, utf8Bytes(prompt))
   assert.ok(think.metrics.promptBytes > 512)
-  const savedPrompt = await readText(workspace, `.local-workflow/runs/${smallToolCap.runId}/agent-prompt.md`)
+  const savedPrompt = await readText(workspace, `.generic-workflow/runs/${smallToolCap.runId}/agent-prompt.md`)
   assert.equal(savedPrompt, prompt, 'the complete local prompt is preserved, not silently dropped')
   assert.equal(utf8Bytes(savedPrompt), think.metrics.promptBytes)
   assert.equal(state.usage.calls[0].bytes, utf8Bytes(smallToolCap.text))
@@ -190,8 +190,8 @@ test('agent maxBytes and tool maxBytes bound prompts and previews without corrup
   assert.equal(completed.truncated, true)
   assert.ok(utf8Bytes(completed.text) <= 300)
   assert.ok(!completed.text.includes('\uFFFD'))
-  assert.match(completed.text, /truncated: kept \d+ of \d+ bytes; full text: \.local-workflow\/runs\/.+saved\.txt/)
-  assert.equal(await readText(workspace, `.local-workflow/runs/${smallToolCap.runId}/saved.txt`), answer)
+  assert.match(completed.text, /truncated: kept \d+ of \d+ bytes; full text: \.generic-workflow\/runs\/.+saved\.txt/)
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${smallToolCap.runId}/saved.txt`), answer)
   state = await inspectRun(workspace, smallToolCap.runId)
   assert.equal(state.usage.calls.length, 3)
   assert.ok(state.usage.calls.every((call) => call.bytes <= 512))
@@ -222,8 +222,8 @@ test('ordinary long command output stays in local logs while the tool result sta
   assert.ok(state.usage.local.bytesIn > 100_000)
   assert.equal(state.usage.calls[0].bytes, utf8Bytes(paused.text))
   assert.ok(state.usage.calls[0].bytes < 512)
-  const log = await readText(workspace, `.local-workflow/runs/${paused.runId}/logs/noise.stdout.log`)
+  const log = await readText(workspace, `.generic-workflow/runs/${paused.runId}/logs/noise.stdout.log`)
   assert.equal(utf8Bytes(log), noise.metrics.stdoutBytes)
   assert.match(log, /ordinary deterministic log output/)
-  assert.equal(await readText(workspace, `.local-workflow/runs/${paused.runId}/logs/noise.stderr.log`), 'short warning for the operator\n')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${paused.runId}/logs/noise.stderr.log`), 'short warning for the operator\n')
 })

@@ -11,7 +11,7 @@ const exampleWorkspace = fileURLToPath(new URL('../examples/reading-digest/', im
 
 test('bundle manifest, Cordis patch, locale metadata, detail document, and original artwork are well formed', async () => {
   const pkg = await readJsonFile(path.join(projectRoot, 'package.json'))
-  assert.equal(pkg.name, 'dsh-local-workflow')
+  assert.equal(pkg.name, 'dsh-generic-workflow')
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.exports['.'], './index.js')
@@ -21,18 +21,18 @@ test('bundle manifest, Cordis patch, locale metadata, detail document, and origi
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.2')
   assert.equal(pkg.dependencies, undefined, 'MVP has no runtime dependencies')
   await assert.rejects(fs.access(path.join(projectRoot, 'node_modules')), { code: 'ENOENT' })
-  for (const required of ['index.js', 'src', 'cordis.patch.yml', 'locale/*.json', 'docs', 'icon.svg', 'examples/demo.mjs', 'examples/reading-digest/.local-workflow/workflows', 'examples/reading-digest/notes', 'examples/reading-digest/scripts', 'README.md', 'CHANGELOG.md', 'LICENSE']) {
+  for (const required of ['index.js', 'src', 'cordis.patch.yml', 'locale/*.json', 'docs', 'icon.svg', 'examples/demo.mjs', 'examples/reading-digest/.generic-workflow/workflows', 'examples/reading-digest/notes', 'examples/reading-digest/scripts', 'README.md', 'CHANGELOG.md', 'LICENSE']) {
     assert.ok(pkg.files.includes(required), `files includes ${required}`)
   }
   assert.ok(!pkg.files.includes('examples'), 'the broad examples directory must not pull runtime runs into the tarball')
   const patch = await readText(projectRoot, 'cordis.patch.yml')
   assert.match(patch, /^\- insert:/m)
-  assert.match(patch, /id: local-workflow/)
-  assert.match(patch, /name: dsh-local-workflow/)
+  assert.match(patch, /id: generic-workflow/)
+  assert.match(patch, /name: dsh-generic-workflow/)
   assert.match(patch, /config: \{\}/)
   for (const locale of ['en', 'zh']) {
     const meta = await readJsonFile(path.join(projectRoot, 'locale', `${locale}.json`))
-    assert.ok(meta.meta.title.includes('Local Workflow'))
+    assert.ok(meta.meta.title.includes('Generic Workflow'))
     assert.ok(meta.meta.description.length > 80)
     assert.equal(meta.meta.detail, 'docs/DETAIL.md')
   }
@@ -53,21 +53,21 @@ test('bundle manifest, Cordis patch, locale metadata, detail document, and origi
   assert.ok(utf8Bytes(preview) < 1024 * 1024)
   const license = await readText(projectRoot, 'LICENSE')
   assert.match(license, /^MIT License/)
-  assert.match(license, /Copyright \(c\) 2026 Local Workflow contributors/)
+  assert.match(license, /Copyright \(c\) 2026 Generic Workflow contributors/)
 })
 
-test('Host entry registers exactly one bounded local_workflow tool with clear use and non-use guidance', async () => {
+test('Host entry registers exactly one bounded generic_workflow tool with clear use and non-use guidance', async () => {
   const captured = []
   const fakeCtx = {
     tools: { register(tool) { captured.push(tool); return () => {} } },
     workingDirectory: { get(session) { return session.cwd } },
   }
-  assert.equal(name, 'local-workflow')
+  assert.equal(name, 'generic-workflow')
   assert.deepEqual(inject, ['tools', 'workingDirectory'])
   apply(fakeCtx)
   assert.equal(captured.length, 1)
   const tool = captured[0]
-  assert.equal(tool.name, 'local_workflow')
+  assert.equal(tool.name, 'generic_workflow')
   assert.equal(tool.host, 'independent')
   assert.match(tool.description, /Use it when/)
   assert.match(tool.description, /Do not use it for one-off tasks/)
@@ -133,7 +133,7 @@ test('registered tool runs list -> start -> status -> submit against a session w
   assert.match(submitted.text, /ANSWER=A short, grounded answer\./)
   assert.match(submitted.text, /TOPIC=bounded context/)
   assert.ok(utf8Bytes(submitted.text) <= 1024)
-  assert.equal(await readText(workspace, `.local-workflow/runs/${runId}/answer.txt`), 'ANSWER=A short, grounded answer.\nTOPIC=bounded context')
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${runId}/answer.txt`), 'ANSWER=A short, grounded answer.\nTOPIC=bounded context')
 })
 
 test('tool turns invalid calls into concise status errors without throwing out of execute', async (t) => {
@@ -172,7 +172,7 @@ test('tool turns invalid calls into concise status errors without throwing out o
 test('the bundled example recipe is publicly listable without running it or creating workspace state', async () => {
   let registered
   apply({ tools: { register(tool) { registered = tool } }, workingDirectory: { get: (session) => session.cwd } })
-  const original = await fs.readdir(path.join(exampleWorkspace, '.local-workflow'))
+  const original = await fs.readdir(path.join(exampleWorkspace, '.generic-workflow'))
   const result = await registered.execute({ action: 'list', maxBytes: 4096 }, {
     agent: { session: { cwd: exampleWorkspace } }, signal: new AbortController().signal,
   })
@@ -182,8 +182,8 @@ test('the bundled example recipe is publicly listable without running it or crea
   assert.match(result.text, /period \(string, optional, default="this week"\)/)
   assert.match(result.text, /max_highlights \(integer, optional, default=2\)/)
   assert.ok(utf8Bytes(result.text) <= 4096)
-  // Listing is read-only: it does not create .local-workflow/runs (a previous demo
-  // may already have created that ignored directory, so compare only .local-workflow entries).
-  const after = await fs.readdir(path.join(exampleWorkspace, '.local-workflow'))
+  // Listing is read-only: it does not create .generic-workflow/runs (a previous demo
+  // may already have created that ignored directory, so compare only .generic-workflow entries).
+  const after = await fs.readdir(path.join(exampleWorkspace, '.generic-workflow'))
   assert.deepEqual(after, original)
 })

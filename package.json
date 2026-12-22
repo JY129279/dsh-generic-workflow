@@ -1,16 +1,16 @@
 {
-  "name": "dsh-local-workflow",
-  "version": "0.1.0",
+  "name": "dsh-generic-workflow",
+  "version": "0.1.1",
   "description": "A host-only DeepSeek Harness workflow runner that keeps deterministic work local and returns only bounded context to the model.",
   "license": "MIT",
-  "author": "Local Workflow contributors",
-  "homepage": "https://github.com/JY129279/dsh-local-workflow#readme",
+  "author": "Generic Workflow contributors",
+  "homepage": "https://github.com/JY129279/dsh-generic-workflow#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/JY129279/dsh-local-workflow.git"
+    "url": "git+https://github.com/JY129279/dsh-generic-workflow.git"
   },
   "bugs": {
-    "url": "https://github.com/JY129279/dsh-local-workflow/issues"
+    "url": "https://github.com/JY129279/dsh-generic-workflow/issues"
   },
   "type": "module",
   "sideEffects": false,
@@ -29,7 +29,7 @@
     "examples/demo.mjs",
     "examples/reading-digest/notes",
     "examples/reading-digest/scripts",
-    "examples/reading-digest/.local-workflow/workflows",
+    "examples/reading-digest/.generic-workflow/workflows",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

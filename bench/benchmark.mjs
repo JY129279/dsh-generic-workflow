@@ -10,7 +10,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inspectRun, startRun, submitRun } from '../src/engine.js'
 import { countLines, utf8Bytes } from '../src/text.js'
-import { createLocalWorkflowTool } from '../src/tool.js'
+import { createGenericWorkflowTool } from '../src/tool.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const example = path.join(root, 'examples', 'reading-digest')
@@ -102,7 +102,7 @@ async function runCase(label, { large }) {
   const workspace = path.join(workRoot, label)
   await fs.mkdir(workspace, { recursive: true })
   // Copy only recipe assets; never copy historical run caches.
-  await copyTree(path.join(example, '.local-workflow'), path.join(workspace, '.local-workflow'), (source) => source.includes(`${path.sep}runs${path.sep}`) || source.endsWith(`${path.sep}runs`))
+  await copyTree(path.join(example, '.generic-workflow'), path.join(workspace, '.generic-workflow'), (source) => source.includes(`${path.sep}runs${path.sep}`) || source.endsWith(`${path.sep}runs`))
   await copyTree(path.join(example, 'scripts'), path.join(workspace, 'scripts'))
   if (large) await generateLargeNotes(path.join(workspace, 'notes'))
   else await copyTree(path.join(example, 'notes'), path.join(workspace, 'notes'))
@@ -110,7 +110,7 @@ async function runCase(label, { large }) {
   const inputs = { title: 'Calm software notes', audience: 'team leads', period: 'this week', max_highlights: 3 }
   const paused = await startRun({ workspace, workflow: 'digest', inputs, maxBytes: 4096 })
   if (paused.status !== 'awaiting_agent') throw new Error(`${label}: expected paused run, got ${paused.status}\n${paused.text}`)
-  const runDir = path.join(workspace, '.local-workflow', 'runs', paused.runId)
+  const runDir = path.join(workspace, '.generic-workflow', 'runs', paused.runId)
   const facts = JSON.parse(await fs.readFile(path.join(runDir, 'notes.json'), 'utf8'))
   // Deterministic stand-in for the model's answer. No model is invoked.
   const scriptedAnswer = [
@@ -126,7 +126,7 @@ async function runCase(label, { large }) {
   const state = await inspectRun(workspace, paused.runId)
 
   const raw = await byteBreakdown(await listFiles(path.join(workspace, 'notes')))
-  const instructions = await byteBreakdown(await listFiles(path.join(workspace, '.local-workflow', 'workflows')))
+  const instructions = await byteBreakdown(await listFiles(path.join(workspace, '.generic-workflow', 'workflows')))
   const intermediates = []
   for (const relative of ['collected.md', 'notes.json', 'logs/analyze.stdout.log', 'logs/analyze.stderr.log']) {
     const absolute = path.join(runDir, ...relative.split('/'))
@@ -169,7 +169,7 @@ async function runCase(label, { large }) {
 }
 
 const dummyCtx = {}
-const definition = createLocalWorkflowTool(dummyCtx)
+const definition = createGenericWorkflowTool(dummyCtx)
 const toolSchemaPayloadBytes = utf8Bytes(JSON.stringify({ name: definition.name, description: definition.description, parameters: definition.parameters }))
 
 try {

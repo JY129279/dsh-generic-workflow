@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Local Workflow",
-    "description": "Run trusted workspace-local workflows: collect, command, render, and write steps execute on this machine; only a bounded prompt pauses for the model, and submitting an answer resumes the remaining local steps. Run state is saved per runId. Command steps run as local code with your permissions; this is not a sandbox for untrusted recipes.",
+    "title": "Generic Workflow",
+    "description": "Run trusted workspace-defined generic workflows: collect, command, render, and write steps execute on this machine; only a bounded prompt pauses for the model, and submitting an answer resumes the remaining local steps. Run state is saved per runId. Command steps run as local code with your permissions; this is not a sandbox for untrusted recipes.",
     "detail": "docs/DETAIL.md"
   }
 }

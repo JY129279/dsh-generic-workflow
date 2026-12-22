@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Domain-neutral example local step. Reads the collected file format emitted
- * by a Local Workflow `collect` step and writes a deliberately small JSON facts
+ * by a Generic Workflow `collect` step and writes a deliberately small JSON facts
  * file for the agent step. No network, dependencies, or model calls.
  */
 import fs from 'node:fs/promises'

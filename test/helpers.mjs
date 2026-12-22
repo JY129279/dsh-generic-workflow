@@ -30,11 +30,11 @@ export async function readJsonFile(file) {
 }
 
 export async function writeWorkflow(workspace, name, definition) {
-  await put(workspace, `.local-workflow/workflows/${name}.json`, `${JSON.stringify({ name, version: 1, ...definition }, null, 2)}\n`)
+  await put(workspace, `.generic-workflow/workflows/${name}.json`, `${JSON.stringify({ name, version: 1, ...definition }, null, 2)}\n`)
 }
 
 export async function readRunState(workspace, runId) {
-  return readJsonFile(path.join(workspace, '.local-workflow', 'runs', runId, 'state.json'))
+  return readJsonFile(path.join(workspace, '.generic-workflow', 'runs', runId, 'state.json'))
 }
 
 export function bumpScript() {

@@ -10,14 +10,14 @@ const ACTIONS = ['list', 'start', 'submit', 'status', 'retry']
 const FIELDS = new Set(['action', 'workflow', 'inputs', 'runId', 'result', 'maxBytes'])
 
 const TOOL_DESCRIPTION = [
-  'Run a trusted, reusable local workflow from this workspace\'s .local-workflow/workflows.',
+  'Run a trusted, reusable workflow from this workspace\'s .generic-workflow/workflows.',
   'Use it when a repeatable task is already defined as a recipe and most work (collecting files, running scripts, formatting output) should stay local; start runs the recipe until it pauses at its single agent step, submit sends the model\'s answer and resumes the remaining local steps, status reissues the bounded prompt for an existing runId, retry re-runs only a failed step, and list shows available recipes and inputs.',
-  'Do not use it for one-off tasks, to bypass dedicated file/shell tools, or for untrusted third-party recipes: command steps execute as local code with your permissions and Local Workflow is not a security sandbox.',
+  'Do not use it for one-off tasks, to bypass dedicated file/shell tools, or for untrusted third-party recipes: command steps execute as local code with your permissions and Generic Workflow is not a security sandbox.',
   'Each result is bounded by maxBytes and returns only status, next action, necessary workspace-relative paths, and a bounded prompt or output preview.',
   'Actions: list (no other required field); start (workflow, optional inputs); submit (runId, result); status (runId); retry (runId). For submit, result is the non-empty text answering the prompt from start or status.',
 ].join(' ')
 
-export const LOCAL_WORKFLOW_TOOL_PARAMETERS = {
+export const GENERIC_WORKFLOW_TOOL_PARAMETERS = {
   type: 'object',
   properties: {
     action: {
@@ -27,7 +27,7 @@ export const LOCAL_WORKFLOW_TOOL_PARAMETERS = {
     },
     workflow: {
       type: 'string',
-      description: 'Recipe name from .local-workflow/workflows/<name>.json. Required for start.',
+      description: 'Recipe name from .generic-workflow/workflows/<name>.json. Required for start.',
     },
     inputs: {
       type: 'object',
@@ -56,7 +56,7 @@ export const LOCAL_WORKFLOW_TOOL_PARAMETERS = {
 
 function asObject(value) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new FlowError('INVALID_ARGS', 'local_workflow expects an arguments object')
+    throw new FlowError('INVALID_ARGS', 'generic_workflow expects an arguments object')
   }
   return value
 }
@@ -87,7 +87,7 @@ function validateArgs(args) {
 function errorResult(error, maxBytes) {
   const code = error instanceof FlowError ? error.code : (typeof error?.code === 'string' ? error.code : 'INTERNAL_ERROR')
   const message = redactText(error instanceof Error ? error.message : String(error)).replace(/[\r\n]+/g, ' ').trim()
-  const full = `status: error\ncode: ${code}\nmessage: ${message}\nnext: Correct the call or workspace setup, then call local_workflow again.`
+  const full = `status: error\ncode: ${code}\nmessage: ${message}\nnext: Correct the call or workspace setup, then call generic_workflow again.`
   return { text: truncateUtf8(full, maxBytes).text, code }
 }
 
@@ -95,11 +95,11 @@ function errorResult(error, maxBytes) {
  * Build a plain ToolDefinition matching DSH 0.3.0-rc.2. No DSH package is
  * imported at runtime; `ctx.tools.register` consumes this object directly.
  */
-export function createLocalWorkflowTool(ctx) {
+export function createGenericWorkflowTool(ctx) {
   return {
-    name: 'local_workflow',
+    name: 'generic_workflow',
     description: TOOL_DESCRIPTION,
-    parameters: LOCAL_WORKFLOW_TOOL_PARAMETERS,
+    parameters: GENERIC_WORKFLOW_TOOL_PARAMETERS,
     host: 'independent',
     output: {
       schema: {
@@ -118,7 +118,7 @@ export function createLocalWorkflowTool(ctx) {
         const input = validateArgs(args)
         if (input.maxBytes !== undefined) maxBytes = input.maxBytes
         if (!exec?.agent?.session || typeof ctx?.workingDirectory?.get !== 'function') {
-          throw new FlowError('WORKSPACE_UNAVAILABLE', 'local_workflow needs an owning agent session with a working directory')
+          throw new FlowError('WORKSPACE_UNAVAILABLE', 'generic_workflow needs an owning agent session with a working directory')
         }
         const workspace = await prepareWorkspace(ctx.workingDirectory.get(exec.agent.session))
         let result

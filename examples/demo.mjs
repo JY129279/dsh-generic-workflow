@@ -2,7 +2,7 @@
 /**
  * Offline end-to-end demonstration. No model or network is called: the
  * scripted answer below stands in for the model's response to the paused
- * agent prompt, then calls submit exactly as local_workflow would.
+ * agent prompt, then calls submit exactly as generic_workflow would.
  */
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,4 +39,4 @@ const completed = await submitRun({
 console.log('\n== Phase 2: submit — remaining local steps ran and saved the digest ==')
 console.log(completed.text)
 if (completed.status !== 'completed') throw new Error(`expected completed, got ${completed.status}`)
-console.log(`\nRun directory: ${path.join(workspace, '.local-workflow', 'runs', paused.runId)}`)
+console.log(`\nRun directory: ${path.join(workspace, '.generic-workflow', 'runs', paused.runId)}`)

@@ -1,7 +1,7 @@
 /**
- * Local Workflow MVP engine.
+ * Generic Workflow MVP engine.
  *
- * Durable state lives in <workspace>/.local-workflow/runs/<runId>/state.json.
+ * Durable state lives in <workspace>/.generic-workflow/runs/<runId>/state.json.
  * Local steps run in this process; only a bounded agent prompt and a bounded
  * completion/failure summary are returned to the model through the tool.
  */
@@ -25,7 +25,7 @@ import {
 export const DEFAULT_MAX_BYTES = 4096
 export const MIN_MAX_BYTES = 256
 export const MAX_MAX_BYTES = 65_536
-export const RUNS_REL = '.local-workflow/runs'
+export const RUNS_REL = '.generic-workflow/runs'
 
 const MAX_CAPTURE_BYTES = 4 * 1024 * 1024
 const MAX_COLLECT_TOTAL_BYTES = 64 * 1024 * 1024
@@ -65,9 +65,9 @@ function checkWorkflowName(name) {
 
 async function readWorkflowFile(workspace, name) {
   checkWorkflowName(name)
-  const located = await realExistingInside(workspace, `.local-workflow/workflows/${name}.json`, `workflow ${name}`).catch((error) => {
+  const located = await realExistingInside(workspace, `.generic-workflow/workflows/${name}.json`, `workflow ${name}`).catch((error) => {
     if (error instanceof FlowError && error.code === 'PATH_NOT_FOUND') {
-      throw new FlowError('WORKFLOW_NOT_FOUND', `workflow "${name}" was not found in .local-workflow/workflows`)
+      throw new FlowError('WORKFLOW_NOT_FOUND', `workflow "${name}" was not found in .generic-workflow/workflows`)
     }
     throw error
   })
@@ -93,7 +93,7 @@ async function readWorkflowFile(workspace, name) {
 export async function loadWorkflowCatalog(workspace) {
   let dir
   try {
-    dir = (await realExistingInside(workspace, '.local-workflow/workflows', 'workflow directory')).absolute
+    dir = (await realExistingInside(workspace, '.generic-workflow/workflows', 'workflow directory')).absolute
   } catch (error) {
     if (error instanceof FlowError && error.code === 'PATH_NOT_FOUND') return []
     throw error
@@ -146,7 +146,7 @@ async function newRunDir(workspace) {
     const root = await fs.realpath(workspace)
     const candidate = resolveInside(root, `${RUNS_REL}/${runId}`, 'run directory')
     // ensureDirInside checks existing ancestors before creating anything, so
-    // a `.local-workflow` or `runs` symlink pointing outside cannot be followed.
+    // a `.generic-workflow` or `runs` symlink pointing outside cannot be followed.
     await ensureDirInside(workspace, candidate, 'run directory')
     return { runId, runDir: await fs.realpath(candidate) }
   }
@@ -407,7 +407,7 @@ async function collectStep(step, context) {
           if (!step.recursive) continue
           // Never ingest engine state, logs, locks, or promoted secrets when
           // a recipe collects from the workspace root.
-          if (dir === workspaceReal && entry.name === '.local-workflow') continue
+          if (dir === workspaceReal && entry.name === '.generic-workflow') continue
           await walk(absolute)
         } else if (entry.isFile()) {
           addFile(absolute, toPosix(path.relative(workspaceReal, absolute)))
@@ -582,10 +582,10 @@ async function commandStep(step, context) {
   if (!cwdStat.isDirectory()) throw new FlowError('COMMAND_CWD_INVALID', `steps.${step.id}.cwd is not a directory`)
   const env = {
     ...process.env,
-    LOCAL_WORKFLOW_RUN_ID: state.runId,
-    LOCAL_WORKFLOW_NAME: workflow.name,
-    LOCAL_WORKFLOW_RUN_DIR: runDir,
-    LOCAL_WORKFLOW_WORKSPACE: workspace,
+    GENERIC_WORKFLOW_RUN_ID: state.runId,
+    GENERIC_WORKFLOW_NAME: workflow.name,
+    GENERIC_WORKFLOW_RUN_DIR: runDir,
+    GENERIC_WORKFLOW_WORKSPACE: workspace,
   }
   const outcome = await runProcess(step.command[0], invocationArgs, {
     cwd: cwdInfo.absolute, env, timeoutMs: step.timeoutMs, captureLimit: MAX_CAPTURE_BYTES, signal,
@@ -775,7 +775,7 @@ async function formatAwaiting(state, runDir, workspace, maxBytes) {
   // The recipe's agent-step cap applies even when the caller allows a larger
   // tool result. Only the stricter of the two limits is surfaced to the model.
   const effectiveMax = Math.min(maxBytes, step?.maxBytes ?? maxBytes)
-  const header = `status: awaiting_agent\nrunId: ${state.runId}\nnext: Complete the prompt below, then call local_workflow with action "submit", this runId, and result.\n---\n`
+  const header = `status: awaiting_agent\nrunId: ${state.runId}\nnext: Complete the prompt below, then call generic_workflow with action "submit", this runId, and result.\n---\n`
   if (utf8Bytes(header) >= effectiveMax) {
     const compact = truncateUtf8(`${header}${full}`, effectiveMax, { fullAt: `${RUNS_REL}/${state.runId}/${relative}` })
     return { text: compact.text, truncated: true }
@@ -815,7 +815,7 @@ async function formatFailed(state, runDir, workspace, maxBytes) {
   const compactMessage = sliceUtf8(safeMessage, 320)
   const stateRelative = `${RUNS_REL}/${state.runId}/state.json`
   let header = `status: failed\nrunId: ${state.runId}\nfailedStep: ${info.stepId ?? 'unknown'}\nerror: ${info.code}: ${compactMessage}\n`
-  header += `next: Fix the cause, then call local_workflow with action "retry" and this runId. Completed steps are kept.\n`
+  header += `next: Fix the cause, then call generic_workflow with action "retry" and this runId. Completed steps are kept.\n`
   const logPaths = []
   if (record?.stdoutLog) logPaths.push(`${RUNS_REL}/${state.runId}/${record.stdoutLog}`)
   if (record?.stderrLog) logPaths.push(`${RUNS_REL}/${state.runId}/${record.stderrLog}`)
@@ -893,16 +893,16 @@ export async function listWorkflows({ workspace: workspaceInput, maxBytes: maxBy
   let text
   let truncated = false
   if (catalog.length === 0) {
-    text = 'status: ok\nworkflows: none\nnext: Add a trusted recipe at .local-workflow/workflows/<name>.json, then call local_workflow with action "start".'
+    text = 'status: ok\nworkflows: none\nnext: Add a trusted recipe at .generic-workflow/workflows/<name>.json, then call generic_workflow with action "start".'
   } else {
     const lines = ['status: ok', 'workflows:']
     for (const workflow of catalog) {
       lines.push(`- ${workflow.name}${workflow.description ? `: ${workflow.description.replace(/[\r\n]+/g, ' ')}` : ''}`)
       for (const [name, spec] of Object.entries(workflow.inputs)) lines.push(`  ${describeInput(name, spec)}`)
     }
-    lines.push('next: Call local_workflow with action "start", a workflow name, and an inputs object.')
+    lines.push('next: Call generic_workflow with action "start", a workflow name, and an inputs object.')
     const joined = lines.join('\n')
-    const bounded = truncateUtf8(joined, maxBytes, { fullAt: '.local-workflow/workflows' })
+    const bounded = truncateUtf8(joined, maxBytes, { fullAt: '.generic-workflow/workflows' })
     text = bounded.text
     truncated = bounded.truncated
   }
@@ -970,7 +970,7 @@ export async function submitRun(options = {}) {
     await writeState(runDir, state)
     // workflow.json already stores the normalized workflow. Its templates and
     // command scripts are read from the workspace at resume time.
-    const workflowDir = path.join(workspace, '.local-workflow', 'workflows')
+    const workflowDir = path.join(workspace, '.generic-workflow', 'workflows')
     await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secrets, options.signal)
     return finishCall(state, runDir, workspace, maxBytes, 'submit')
   })
@@ -1018,7 +1018,7 @@ export async function retryRun(options = {}) {
       throw new FlowError('STATE_CORRUPT', 'workflow snapshot is not valid JSON')
     }
     const workflow = normalizeWorkflow(parsed, { expectedName: state.workflow })
-    const workflowDir = path.join(workspace, '.local-workflow', 'workflows')
+    const workflowDir = path.join(workspace, '.generic-workflow', 'workflows')
     await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secretsFor(workflow, state), options.signal)
     return finishCall(state, runDir, workspace, maxBytes, 'retry')
   })

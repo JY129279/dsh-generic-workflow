@@ -1,10 +1,10 @@
 /**
- * Local Workflow — host-only DeepSeek Harness bundle entry.
+ * Generic Workflow — host-only DeepSeek Harness bundle entry.
  * Runtime dependencies: Node.js built-ins only.
  */
-import { createLocalWorkflowTool } from './src/tool.js'
+import { createGenericWorkflowTool } from './src/tool.js'
 
-export const name = 'local-workflow'
+export const name = 'generic-workflow'
 export const inject = ['tools', 'workingDirectory']
 
 /**
@@ -12,5 +12,5 @@ export const inject = ['tools', 'workingDirectory']
  * Cordis scope; unloading the bundle removes the tool with the context.
  */
 export function apply(ctx) {
-  ctx.tools.register(createLocalWorkflowTool(ctx))
+  ctx.tools.register(createGenericWorkflowTool(ctx))
 }

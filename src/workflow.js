@@ -1,4 +1,4 @@
-/** Strict, dependency-free validation for Local Workflow recipe documents. */
+/** Strict, dependency-free validation for Generic Workflow recipe documents. */
 import path from 'node:path'
 import { FlowError } from './errors.js'
 import { validateRelative } from './paths.js'
@@ -93,7 +93,7 @@ function validateOutputPath(value, label) {
   const normalized = validateRelative(value, label)
   const first = normalized.split('/')[0]
   if (RESERVED_OUTPUT_ROOTS.has(first)) {
-    throw invalid(`${label} may not overwrite Local Workflow's internal files (${first})`)
+    throw invalid(`${label} may not overwrite Generic Workflow's internal files (${first})`)
   }
   return normalized
 }
@@ -121,8 +121,8 @@ function validateStep(raw, index) {
       allowedKeys(raw, ['id', 'type', 'from', 'to', 'extensions', 'recursive', 'maxFiles', 'maxFileBytes'], `steps[${index}]`)
       const id = validateStepBase(raw, index, new Set())
       const from = validateRelative(raw.from, `steps.${id}.from`, { allowCurrent: true })
-      if (from === '.local-workflow' || from.startsWith('.local-workflow/')) {
-        throw invalid(`steps.${id}.from may not collect Local Workflow's internal .local-workflow directory`)
+      if (from === '.generic-workflow' || from.startsWith('.generic-workflow/')) {
+        throw invalid(`steps.${id}.from may not collect Generic Workflow's internal .generic-workflow directory`)
       }
       const to = validateOutputPath(raw.to, `steps.${id}.to`)
       let extensions = []

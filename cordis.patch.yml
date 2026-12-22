@@ -1,4 +1,4 @@
 - insert:
-    - id: local-workflow
-      name: dsh-local-workflow
+    - id: generic-workflow
+      name: dsh-generic-workflow
       config: {}
