@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="ffFunnel" x1="8" y1="7" x2="26" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B95A3"/>
+      <stop offset="1" stop-color="#246A7A"/>
+    </linearGradient>
+  </defs>
+  <path d="M7.2 7.25h21.6c1.28 0 1.98 1.47 1.18 2.49L21.2 21.35v6.1c0 .58-.31 1.12-.82 1.41l-3.75 2.14c-.99.56-2.23-.16-2.23-1.3v-8.35L5.02 9.74c-.8-1.02-.1-2.49 1.18-2.49h1Z" fill="url(#ffFunnel)"/>
+  <path d="M10.1 11.1h15.8l-3.75 4.65h-8.3L10.1 11.1Z" fill="#F3FAFA" fill-opacity=".3"/>
+  <circle cx="17.45" cy="31.15" r="1.55" fill="#D89A3C"/>
+  <circle cx="22.05" cy="30.55" r=".95" fill="#D89A3C" fill-opacity=".78"/>
+</svg>

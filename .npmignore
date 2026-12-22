@@ -1,0 +1,9 @@
+# Runtime caches and development-only files must never enter the tarball,
+# even after someone has run the example locally.
+**/.local-workflow/runs/
+**/.local-workflow/runs/**
+test/
+bench/
+scripts/
+.gitignore
+*.tgz

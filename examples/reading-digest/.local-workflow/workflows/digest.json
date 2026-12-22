@@ -1,0 +1,64 @@
+{
+  "name": "digest",
+  "version": 1,
+  "description": "Collect local reading notes, extract a small facts file locally, ask the model only for a short digest body, then render final Markdown.",
+  "inputs": {
+    "title": {
+      "type": "string",
+      "required": true,
+      "description": "Digest title shown in the saved Markdown."
+    },
+    "period": {
+      "type": "string",
+      "default": "this week",
+      "description": "Time span label."
+    },
+    "audience": {
+      "type": "string",
+      "default": "general readers",
+      "description": "Intended audience."
+    },
+    "max_highlights": {
+      "type": "integer",
+      "default": 2,
+      "description": "How many scored notes to include in notes.json (clamped to 1-10 by the example script)."
+    }
+  },
+  "steps": [
+    {
+      "id": "collect",
+      "type": "collect",
+      "from": "notes",
+      "to": "collected.md",
+      "extensions": [".md"],
+      "recursive": true,
+      "maxFiles": 1000,
+      "maxFileBytes": 4194304
+    },
+    {
+      "id": "analyze",
+      "type": "command",
+      "command": ["node", "scripts/analyze.mjs"],
+      "args": [
+        "--input", "{{runDir}}/collected.md",
+        "--output", "{{runDir}}/notes.json",
+        "--max-highlights", "{{inputs.max_highlights}}"
+      ],
+      "cwd": ".",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "compose",
+      "type": "agent",
+      "promptFile": "templates/summarize.md",
+      "context": ["notes.json"],
+      "maxBytes": 3072
+    },
+    {
+      "id": "render",
+      "type": "render",
+      "template": "templates/digest.md",
+      "to": "digest.md"
+    }
+  ]
+}

@@ -1,0 +1,1034 @@
+/**
+ * Local Workflow MVP engine.
+ *
+ * Durable state lives in <workspace>/.local-workflow/runs/<runId>/state.json.
+ * Local steps run in this process; only a bounded agent prompt and a bounded
+ * completion/failure summary are returned to the model through the tool.
+ */
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { FlowError } from './errors.js'
+import {
+  ensureDirInside, ensureWritableInside, isWithin, realExistingInside,
+  resolveInside, toPosix, validateRelative,
+} from './paths.js'
+import {
+  countLines, redactText, sliceUtf8, tailUtf8, truncateUtf8, utf8Bytes,
+} from './text.js'
+import {
+  MAX_CONTEXT_FILE_BYTES, MAX_RESULT_BYTES, MAX_TEMPLATE_BYTES, MAX_WORKFLOW_BYTES,
+  normalizeWorkflow, resolveInputs, WORKFLOW_NAME,
+} from './workflow.js'
+
+export const DEFAULT_MAX_BYTES = 4096
+export const MIN_MAX_BYTES = 256
+export const MAX_MAX_BYTES = 65_536
+export const RUNS_REL = '.local-workflow/runs'
+
+const MAX_CAPTURE_BYTES = 4 * 1024 * 1024
+const MAX_COLLECT_TOTAL_BYTES = 64 * 1024 * 1024
+const RUN_ID = /^[a-z0-9][a-z0-9-]{0,79}$/
+
+const now = () => new Date().toISOString()
+const sha256 = (text) => createHash('sha256').update(text, 'utf8').digest('hex')
+
+export function normalizeMaxBytes(value, fallback = DEFAULT_MAX_BYTES) {
+  const resolved = value === undefined ? fallback : value
+  if (!Number.isInteger(resolved) || resolved < MIN_MAX_BYTES || resolved > MAX_MAX_BYTES) {
+    throw new FlowError('INVALID_MAX_BYTES', `maxBytes must be an integer from ${MIN_MAX_BYTES} to ${MAX_MAX_BYTES}`)
+  }
+  return resolved
+}
+
+export async function prepareWorkspace(workspace) {
+  if (typeof workspace !== 'string' || workspace.trim().length === 0) {
+    throw new FlowError('WORKSPACE_UNAVAILABLE', 'a workspace directory is required')
+  }
+  const absolute = path.resolve(workspace)
+  let stat
+  try {
+    stat = await fs.stat(absolute)
+  } catch {
+    throw new FlowError('WORKSPACE_UNAVAILABLE', 'workspace directory does not exist')
+  }
+  if (!stat.isDirectory()) throw new FlowError('WORKSPACE_UNAVAILABLE', 'workspace path is not a directory')
+  return fs.realpath(absolute)
+}
+
+function checkWorkflowName(name) {
+  if (typeof name !== 'string' || !WORKFLOW_NAME.test(name)) {
+    throw new FlowError('WORKFLOW_NAME_INVALID', `workflow name must match ${WORKFLOW_NAME}`)
+  }
+}
+
+async function readWorkflowFile(workspace, name) {
+  checkWorkflowName(name)
+  const located = await realExistingInside(workspace, `.local-workflow/workflows/${name}.json`, `workflow ${name}`).catch((error) => {
+    if (error instanceof FlowError && error.code === 'PATH_NOT_FOUND') {
+      throw new FlowError('WORKFLOW_NOT_FOUND', `workflow "${name}" was not found in .local-workflow/workflows`)
+    }
+    throw error
+  })
+  const stat = await fs.stat(located.absolute)
+  if (!stat.isFile()) throw new FlowError('WORKFLOW_INVALID', `workflow ${name} is not a regular file`)
+  if (stat.size > MAX_WORKFLOW_BYTES) throw new FlowError('WORKFLOW_TOO_LARGE', `workflow file exceeds ${MAX_WORKFLOW_BYTES} bytes`)
+  const raw = await fs.readFile(located.absolute, 'utf8')
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    throw new FlowError('WORKFLOW_JSON_INVALID', `workflow ${name}.json is not valid JSON: ${error.message}`)
+  }
+  return {
+    workflow: normalizeWorkflow(parsed, { expectedName: name }),
+    sha256: sha256(raw),
+    rawBytes: stat.size,
+    workflowDir: path.dirname(located.absolute),
+  }
+}
+
+/** Load every workflow for the lightweight `list` action. */
+export async function loadWorkflowCatalog(workspace) {
+  let dir
+  try {
+    dir = (await realExistingInside(workspace, '.local-workflow/workflows', 'workflow directory')).absolute
+  } catch (error) {
+    if (error instanceof FlowError && error.code === 'PATH_NOT_FOUND') return []
+    throw error
+  }
+  const entries = await fs.readdir(dir, { withFileTypes: true })
+  const names = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+    .map((entry) => entry.name.slice(0, -5))
+    .filter((name) => WORKFLOW_NAME.test(name))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const catalog = []
+  for (const name of names) {
+    const loaded = await readWorkflowFile(workspace, name)
+    catalog.push(loaded.workflow)
+  }
+  return catalog
+}
+
+function validateRunId(runId) {
+  if (typeof runId !== 'string' || !RUN_ID.test(runId)) {
+    throw new FlowError('RUN_ID_INVALID', 'runId is malformed')
+  }
+  return runId
+}
+
+function runRelative(runId, child = '') {
+  return child ? `${RUNS_REL}/${runId}/${child}` : `${RUNS_REL}/${runId}`
+}
+
+async function existingRunDir(workspace, runId) {
+  validateRunId(runId)
+  let located
+  try {
+    located = await realExistingInside(workspace, runRelative(runId), `run ${runId}`)
+  } catch (error) {
+    if (error instanceof FlowError && error.code === 'PATH_NOT_FOUND') {
+      throw new FlowError('RUN_NOT_FOUND', `run "${runId}" was not found in this workspace`)
+    }
+    throw error
+  }
+  const stat = await fs.stat(located.absolute)
+  if (!stat.isDirectory()) throw new FlowError('RUN_NOT_FOUND', `run "${runId}" is not a directory`)
+  return located.absolute
+}
+
+async function newRunDir(workspace) {
+  const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const runId = `${stamp}-${randomBytes(4).toString('hex')}`
+    const root = await fs.realpath(workspace)
+    const candidate = resolveInside(root, `${RUNS_REL}/${runId}`, 'run directory')
+    // ensureDirInside checks existing ancestors before creating anything, so
+    // a `.local-workflow` or `runs` symlink pointing outside cannot be followed.
+    await ensureDirInside(workspace, candidate, 'run directory')
+    return { runId, runDir: await fs.realpath(candidate) }
+  }
+  throw new FlowError('RUN_CREATE_FAILED', 'could not allocate a unique run directory')
+}
+
+async function writeJsonAtomic(file, value) {
+  const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    await fs.writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+    await fs.rename(temp, file)
+  } catch (error) {
+    await fs.unlink(temp).catch(() => {})
+    throw error
+  }
+}
+
+function syncLocalTotals(state) {
+  const local = { bytesIn: 0, linesIn: 0, bytesOut: 0, linesOut: 0 }
+  for (const step of state.steps) {
+    if (step.type === 'agent' || !step.metrics) continue
+    for (const key of Object.keys(local)) local[key] += Number(step.metrics[key] ?? 0)
+  }
+  state.usage.local = local
+}
+
+async function writeState(runDir, state) {
+  syncLocalTotals(state)
+  state.updatedAt = now()
+  await writeJsonAtomic(path.join(runDir, 'state.json'), state)
+}
+
+async function readState(runDir) {
+  let raw
+  try {
+    raw = await fs.readFile(path.join(runDir, 'state.json'), 'utf8')
+  } catch (error) {
+    if (error && error.code === 'ENOENT') throw new FlowError('STATE_CORRUPT', 'run state.json is missing')
+    throw error
+  }
+  let state
+  try {
+    state = JSON.parse(raw)
+  } catch {
+    throw new FlowError('STATE_CORRUPT', 'run state.json is not valid JSON')
+  }
+  if (!state || state.schemaVersion !== 1 || !Array.isArray(state.steps) || typeof state.pc !== 'number') {
+    throw new FlowError('STATE_CORRUPT', 'run state.json has an unsupported shape or version')
+  }
+  return state
+}
+
+/**
+ * Exclusive per-run lock. `wx` makes creation atomic across processes. A
+ * crashed process leaves the file behind on purpose: the error names the
+ * holder, and README documents confirming no process is active before manual
+ * removal. Silent stale-lock stealing could delete a freshly acquired lock.
+ */
+async function withRunLock(runDir, operation) {
+  const lockPath = path.join(runDir, 'lock.json')
+  let handle
+  try {
+    handle = await fs.open(lockPath, 'wx')
+  } catch (error) {
+    if (error && error.code === 'EEXIST') {
+      let holder = ''
+      try {
+        const info = JSON.parse(await fs.readFile(lockPath, 'utf8'))
+        if (Number.isInteger(info.pid)) holder = ` (pid ${info.pid})`
+      } catch { /* another writer may be between open and writing its metadata */ }
+      throw new FlowError('RUN_BUSY', `run is already being advanced${holder}; wait for that call or retry later`)
+    }
+    throw error
+  }
+  try {
+    await handle.writeFile(JSON.stringify({ pid: process.pid, token: randomUUID(), acquiredAt: now() }), 'utf8')
+    await handle.sync().catch(() => {})
+    return await operation()
+  } finally {
+    await handle.close().catch(() => {})
+    await fs.unlink(lockPath).catch(() => {})
+  }
+}
+
+function secretsFor(workflow, state) {
+  const secrets = []
+  for (const [name, spec] of Object.entries(workflow.inputs)) {
+    if (spec.secret === true && Object.hasOwn(state.inputs, name)) {
+      const value = String(state.inputs[name])
+      if (value.length > 0) secrets.push(value)
+    }
+  }
+  return secrets
+}
+
+function initialStepState(step) {
+  return {
+    id: step.id,
+    type: step.type,
+    status: 'pending',
+    attempts: 0,
+    ...(step.type === 'agent' ? { maxBytes: step.maxBytes } : {}),
+  }
+}
+
+function initialState(runId, loaded, inputs) {
+  const { workflow } = loaded
+  const agent = workflow.steps.find((step) => step.type === 'agent')
+  return {
+    schemaVersion: 1,
+    runId,
+    workflow: workflow.name,
+    workflowVersion: workflow.version,
+    workflowSha256: loaded.sha256,
+    createdAt: now(),
+    updatedAt: now(),
+    status: 'running',
+    pc: 0,
+    inputs,
+    steps: workflow.steps.map(initialStepState),
+    artifacts: {},
+    agent: { stepId: agent.id, submitted: false },
+    error: null,
+    usage: {
+      modelVisibleBytes: 0,
+      calls: [],
+      local: { bytesIn: 0, linesIn: 0, bytesOut: 0, linesOut: 0 },
+    },
+  }
+}
+
+async function readRunText(runDir, relative, label = 'run file') {
+  const located = await realExistingInside(runDir, relative, label)
+  return fs.readFile(located.absolute, 'utf8')
+}
+
+async function writeRunText(runDir, relative, text, label = 'run output') {
+  const target = resolveInside(runDir, relative, label)
+  const writable = await ensureWritableInside(runDir, target, label)
+  await fs.writeFile(writable, text, 'utf8')
+  return relative
+}
+
+/** Resolve one template variable. Only documented value namespaces are exposed. */
+async function resolveVariable(name, context) {
+  const { state, workflow, runDir, workspace } = context
+  if (name === 'agent') {
+    if (!state.agent.submitted) throw new FlowError('TEMPLATE_VAR_UNAVAILABLE', 'agent result is not available before submit')
+    return readRunText(runDir, 'agent-result.md', 'agent result')
+  }
+  if (name === 'runDir') return runDir
+  if (name === 'workspace') return workspace
+  if (name === 'runId') return state.runId
+  if (name === 'workflow') return workflow.name
+  if (name.startsWith('inputs.')) {
+    const key = name.slice('inputs.'.length)
+    if (Object.hasOwn(state.inputs, key)) return String(state.inputs[key])
+    throw new FlowError('TEMPLATE_VAR_MISSING', `template variable "${name}" has no value`)
+  }
+  if (name.startsWith('artifacts.')) {
+    const id = name.slice('artifacts.'.length)
+    if (Object.hasOwn(state.artifacts, id)) return state.artifacts[id]
+    throw new FlowError('TEMPLATE_VAR_UNAVAILABLE', `template variable "${name}" is not available yet`)
+  }
+  if (name.startsWith('steps.')) {
+    const parts = name.split('.')
+    if (parts.length !== 3) throw new FlowError('TEMPLATE_VAR_UNKNOWN', `unknown template variable "${name}"`)
+    const [, id, field] = parts
+    const definition = workflow.steps.find((step) => step.id === id)
+    const record = state.steps.find((step) => step.id === id)
+    if (!definition || !record) throw new FlowError('TEMPLATE_VAR_UNKNOWN', `unknown step in template variable "${name}"`)
+    if (field === 'exitCode') {
+      if (definition.type !== 'command' || record.status !== 'completed') {
+        throw new FlowError('TEMPLATE_VAR_UNAVAILABLE', `template variable "${name}" is not available`)
+      }
+      return String(record.metrics?.exitCode ?? '')
+    }
+    if (!['text', 'stdout', 'stderr'].includes(field)) {
+      throw new FlowError('TEMPLATE_VAR_UNKNOWN', `unknown step field in template variable "${name}"`)
+    }
+    if (record.status !== 'completed' && !(definition.type === 'agent' && state.agent.submitted)) {
+      throw new FlowError('TEMPLATE_VAR_UNAVAILABLE', `template variable "${name}" is not available yet`)
+    }
+    if (definition.type === 'command') {
+      if (field === 'text' || field === 'stdout') return readRunText(runDir, record.stdoutLog, 'command stdout')
+      return readRunText(runDir, record.stderrLog, 'command stderr')
+    }
+    if (definition.type === 'agent') {
+      if (field !== 'text') throw new FlowError('TEMPLATE_VAR_UNKNOWN', `agent steps expose only .text, not "${field}"`)
+      return readRunText(runDir, 'agent-result.md', 'agent result')
+    }
+    if (field !== 'text') throw new FlowError('TEMPLATE_VAR_UNKNOWN', `${definition.type} steps expose only .text, not "${field}"`)
+    return readRunText(runDir, record.outputRel, 'step output')
+  }
+  throw new FlowError('TEMPLATE_VAR_UNKNOWN', `unknown template variable "${name}"`)
+}
+
+/** Render `{{ dotted.name }}` placeholders; missing values fail explicitly. */
+async function renderTemplate(template, context) {
+  const pattern = /\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g
+  let output = ''
+  let last = 0
+  for (const match of template.matchAll(pattern)) {
+    output += template.slice(last, match.index)
+    output += String(await resolveVariable(match[1], context))
+    last = match.index + match[0].length
+  }
+  return output + template.slice(last)
+}
+
+function cleanError(error, secrets) {
+  const code = error instanceof FlowError ? error.code : (typeof error?.code === 'string' ? error.code : 'STEP_FAILED')
+  const raw = error instanceof Error ? error.message : String(error)
+  return { code, message: redactText(raw, secrets) }
+}
+
+function markStepFailed(state, record, info, extra = {}) {
+  record.status = 'failed'
+  record.finishedAt = now()
+  record.error = info
+  state.status = 'failed'
+  state.error = { ...info, stepId: record.id }
+  return { ...extra }
+}
+
+async function readWorkflowTemplate(workflowDir, relative, label) {
+  const located = await realExistingInside(workflowDir, relative, label)
+  const stat = await fs.stat(located.absolute)
+  if (!stat.isFile()) throw new FlowError('TEMPLATE_INVALID', `${label} is not a regular file`)
+  if (stat.size > MAX_TEMPLATE_BYTES) throw new FlowError('TEMPLATE_TOO_LARGE', `${label} exceeds ${MAX_TEMPLATE_BYTES} bytes`)
+  const text = await fs.readFile(located.absolute, 'utf8')
+  return { text, bytes: stat.size }
+}
+
+async function collectStep(step, context) {
+  const { workspace, runDir } = context
+  const source = await realExistingInside(workspace, step.from, `steps.${step.id}.from`)
+  const sourceStat = await fs.stat(source.absolute)
+  const found = []
+  const addFile = (absolute, relative) => {
+    const ext = path.extname(absolute).toLowerCase()
+    if (step.extensions.length > 0 && !step.extensions.includes(ext)) return
+    found.push({ absolute, relative })
+  }
+  if (sourceStat.isFile()) {
+    addFile(source.absolute, source.relative)
+  } else if (sourceStat.isDirectory()) {
+    const workspaceReal = await fs.realpath(workspace)
+    const walk = async (dir) => {
+      const entries = await fs.readdir(dir, { withFileTypes: true })
+      entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      for (const entry of entries) {
+        // Collected materials are regular files only; symlinks are ignored.
+        if (entry.isSymbolicLink()) continue
+        const absolute = path.join(dir, entry.name)
+        if (!isWithin(workspaceReal, absolute)) continue
+        if (entry.isDirectory()) {
+          if (!step.recursive) continue
+          // Never ingest engine state, logs, locks, or promoted secrets when
+          // a recipe collects from the workspace root.
+          if (dir === workspaceReal && entry.name === '.local-workflow') continue
+          await walk(absolute)
+        } else if (entry.isFile()) {
+          addFile(absolute, toPosix(path.relative(workspaceReal, absolute)))
+        }
+      }
+    }
+    await walk(source.absolute)
+  } else {
+    throw new FlowError('COLLECT_INVALID_SOURCE', `steps.${step.id}.from is neither a regular file nor a directory`)
+  }
+  found.sort((a, b) => (a.relative < b.relative ? -1 : a.relative > b.relative ? 1 : 0))
+  if (found.length === 0) throw new FlowError('COLLECT_EMPTY', `steps.${step.id} matched no files`)
+  if (found.length > step.maxFiles) {
+    throw new FlowError('COLLECT_LIMIT', `steps.${step.id} matched ${found.length} files, above maxFiles ${step.maxFiles}`)
+  }
+  let totalBytes = 0
+  let totalLines = 0
+  const pieces = []
+  for (const file of found) {
+    const stat = await fs.stat(file.absolute)
+    if (stat.size > step.maxFileBytes) {
+      throw new FlowError('COLLECT_LIMIT', `steps.${step.id}: ${file.relative} exceeds maxFileBytes ${step.maxFileBytes}`)
+    }
+    totalBytes += stat.size
+    if (totalBytes > MAX_COLLECT_TOTAL_BYTES) {
+      throw new FlowError('COLLECT_LIMIT', `steps.${step.id} input exceeds ${MAX_COLLECT_TOTAL_BYTES} bytes`)
+    }
+    const text = await fs.readFile(file.absolute, 'utf8')
+    totalLines += countLines(text)
+    pieces.push(`===== FILE: ${file.relative} =====\n${text}${text.endsWith('\n') ? '' : '\n'}\n`)
+  }
+  const output = pieces.join('')
+  await writeRunText(runDir, step.to, output, `steps.${step.id}.to`)
+  return {
+    ok: true,
+    outputRel: step.to,
+    metrics: {
+      files: found.length,
+      bytesIn: totalBytes,
+      linesIn: totalLines,
+      bytesOut: utf8Bytes(output),
+      linesOut: countLines(output),
+    },
+  }
+}
+
+async function writeStep(step, context) {
+  const { runDir } = context
+  const content = await renderTemplate(step.content, context)
+  await writeRunText(runDir, step.to, content, `steps.${step.id}.to`)
+  return {
+    ok: true,
+    outputRel: step.to,
+    metrics: {
+      bytesIn: utf8Bytes(step.content),
+      linesIn: countLines(step.content),
+      bytesOut: utf8Bytes(content),
+      linesOut: countLines(content),
+    },
+  }
+}
+
+async function renderStep(step, context) {
+  const { runDir, workflowDir } = context
+  const template = await readWorkflowTemplate(workflowDir, step.template, `steps.${step.id}.template`)
+  const output = await renderTemplate(template.text, context)
+  await writeRunText(runDir, step.to, output, `steps.${step.id}.to`)
+  return {
+    ok: true,
+    outputRel: step.to,
+    metrics: {
+      bytesIn: template.bytes,
+      linesIn: countLines(template.text),
+      bytesOut: utf8Bytes(output),
+      linesOut: countLines(output),
+    },
+  }
+}
+
+/**
+ * Spawn one trusted recipe command without a shell. Output capture is bounded
+ * in memory; crossing that bound kills the command and fails the step rather
+ * than silently truncating its captured result.
+ */
+function runProcess(executable, args, options) {
+  const { cwd, env, timeoutMs, captureLimit, signal } = options
+  return new Promise((resolve) => {
+    const started = Date.now()
+    let child = null
+    let timer = null
+    let finished = false
+    let timedOut = false
+    let aborted = Boolean(signal?.aborted)
+    let overflow = false
+    let spawnError = null
+    let stdoutBytes = 0
+    let stderrBytes = 0
+    const outChunks = []
+    const errChunks = []
+    const onAbort = () => {
+      aborted = true
+      child?.kill('SIGKILL')
+    }
+    const cleanup = () => {
+      if (timer) clearTimeout(timer)
+      signal?.removeEventListener?.('abort', onAbort)
+    }
+    const finish = (code, exitSignal) => {
+      if (finished) return
+      finished = true
+      cleanup()
+      resolve({
+        stdout: Buffer.concat(outChunks), stderr: Buffer.concat(errChunks),
+        stdoutBytes, stderrBytes, code, exitSignal,
+        durationMs: Date.now() - started, timedOut, aborted, overflow, spawnError,
+      })
+    }
+    if (aborted) {
+      finish(null, null)
+      return
+    }
+    try {
+      child = spawn(executable, args, { cwd, env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch (error) {
+      spawnError = error
+      finish(null, null)
+      return
+    }
+    signal?.addEventListener?.('abort', onAbort, { once: true })
+    timer = setTimeout(() => {
+      timedOut = true
+      child.kill('SIGKILL')
+    }, timeoutMs)
+    child.stdout.on('data', (chunk) => {
+      stdoutBytes += chunk.length
+      if (stdoutBytes <= captureLimit) outChunks.push(chunk)
+      else {
+        overflow = true
+        child.kill('SIGKILL')
+      }
+    })
+    child.stderr.on('data', (chunk) => {
+      stderrBytes += chunk.length
+      if (stderrBytes <= captureLimit) errChunks.push(chunk)
+      else {
+        overflow = true
+        child.kill('SIGKILL')
+      }
+    })
+    child.on('error', (error) => {
+      spawnError = error
+      finish(null, null)
+    })
+    child.on('close', (code, exitSignal) => finish(code, exitSignal))
+  })
+}
+
+function commandDisplay(executable, args, secrets) {
+  const safe = redactText([executable, ...args].join(' '), secrets).replace(/\s+/g, ' ')
+  const bounded = sliceUtf8(safe, 240)
+  return safe.length === bounded.length ? bounded : `${bounded}...`
+}
+
+async function commandStep(step, context) {
+  const { state, workflow, runDir, workspace, workflowDir, secrets, signal } = context
+  const templateContext = { state, workflow, workflowDir, runDir, workspace, inputs: state.inputs }
+  const args = []
+  for (const argument of step.args) args.push(await renderTemplate(argument, templateContext))
+  const invocationArgs = [...step.command.slice(1), ...args]
+  const cwdInfo = await realExistingInside(workspace, step.cwd, `steps.${step.id}.cwd`)
+  const cwdStat = await fs.stat(cwdInfo.absolute)
+  if (!cwdStat.isDirectory()) throw new FlowError('COMMAND_CWD_INVALID', `steps.${step.id}.cwd is not a directory`)
+  const env = {
+    ...process.env,
+    LOCAL_WORKFLOW_RUN_ID: state.runId,
+    LOCAL_WORKFLOW_NAME: workflow.name,
+    LOCAL_WORKFLOW_RUN_DIR: runDir,
+    LOCAL_WORKFLOW_WORKSPACE: workspace,
+  }
+  const outcome = await runProcess(step.command[0], invocationArgs, {
+    cwd: cwdInfo.absolute, env, timeoutMs: step.timeoutMs, captureLimit: MAX_CAPTURE_BYTES, signal,
+  })
+  const rawOut = outcome.stdout.toString('utf8')
+  const rawErr = outcome.stderr.toString('utf8')
+  const safeOut = redactText(rawOut, secrets)
+  const safeErr = extraErrorText(outcome, secrets, rawErr, safeOut)
+  const stdoutRel = `logs/${step.id}.stdout.log`
+  const stderrRel = `logs/${step.id}.stderr.log`
+  await writeRunText(runDir, stdoutRel, safeOut, 'command stdout log')
+  await writeRunText(runDir, stderrRel, safeErr, 'command stderr log')
+  let failure = null
+  if (outcome.aborted) failure = new FlowError('ABORTED', `command in step ${step.id} was aborted`)
+  else if (outcome.timedOut) failure = new FlowError('COMMAND_TIMEOUT', `command in step ${step.id} timed out after ${step.timeoutMs} ms`)
+  else if (outcome.overflow) failure = new FlowError('OUTPUT_LIMIT', `command in step ${step.id} exceeded the ${MAX_CAPTURE_BYTES}-byte per-stream capture limit`)
+  else if (outcome.spawnError) {
+    failure = new FlowError('SPAWN_FAILED', `could not start command for step ${step.id}: ${redactText(outcome.spawnError.message, secrets)}`)
+  } else if (outcome.code !== 0) {
+    failure = new FlowError('COMMAND_FAILED', `command in step ${step.id} exited with code ${outcome.code}${outcome.exitSignal ? ` (signal ${outcome.exitSignal})` : ''}`)
+  }
+  const patch = {
+    ok: failure === null,
+    stdoutLog: stdoutRel,
+    stderrLog: stderrRel,
+    ...(failure ? { error: cleanError(failure, secrets) } : {}),
+    metrics: {
+      command: commandDisplay(step.command[0], invocationArgs, secrets),
+      exitCode: outcome.code,
+      durationMs: outcome.durationMs,
+      stdoutBytes: outcome.stdoutBytes,
+      stderrBytes: outcome.stderrBytes,
+      stdoutLines: countLines(rawOut),
+      stderrLines: countLines(rawErr),
+      bytesIn: outcome.stdoutBytes + outcome.stderrBytes,
+      linesIn: countLines(rawOut) + countLines(rawErr),
+      bytesOut: 0,
+      linesOut: 0,
+    },
+  }
+  return patch
+}
+
+function extraErrorText(outcome, secrets, rawErr, safeOut) {
+  if (outcome.spawnError) {
+    return outcome.stderrBytes === 0 && rawErr.length === 0
+      ? redactText(outcome.spawnError.message, secrets)
+      : redactText(rawErr, secrets)
+  }
+  return redactText(rawErr, secrets)
+}
+
+async function executeLocalStep(step, context) {
+  switch (step.type) {
+    case 'collect': return collectStep(step, context)
+    case 'render': return renderStep(step, context)
+    case 'write': return writeStep(step, context)
+    case 'command': return commandStep(step, context)
+    default: throw new FlowError('STEP_INVALID', `unsupported local step type ${step.type}`)
+  }
+}
+
+async function buildAgentPrompt(step, context) {
+  const { state, workflow, runDir, workspace, workflowDir, secrets } = context
+  const templateContext = { state, workflow, workflowDir, runDir, workspace, inputs: state.inputs }
+  let template
+  if (step.prompt !== undefined) template = { text: step.prompt, bytes: utf8Bytes(step.prompt) }
+  else template = await readWorkflowTemplate(workflowDir, step.promptFile, `steps.${step.id}.promptFile`)
+  let full = await renderTemplate(template.text, templateContext)
+  for (const relative of step.context) {
+    const located = await realExistingInside(runDir, relative, `steps.${step.id}.context`)
+    const stat = await fs.stat(located.absolute)
+    if (!stat.isFile()) throw new FlowError('CONTEXT_INVALID', `steps.${step.id}.context entry ${relative} is not a file`)
+    if (stat.size > MAX_CONTEXT_FILE_BYTES) {
+      throw new FlowError('CONTEXT_TOO_LARGE', `steps.${step.id}.context entry ${relative} exceeds ${MAX_CONTEXT_FILE_BYTES} bytes`)
+    }
+    const text = await fs.readFile(located.absolute, 'utf8')
+    full += `\n\n--- context: ${relative} ---\n${text}`
+  }
+  // A recipe should never route a secret into an agent prompt. Declared
+  // secret values and recognizable credential shapes are redacted anyway.
+  full = redactText(full, secrets)
+  if (full.trim().length === 0) throw new FlowError('AGENT_PROMPT_EMPTY', `agent step ${step.id} rendered an empty prompt`)
+  await writeRunText(runDir, 'agent-prompt.md', full, 'agent prompt')
+  return {
+    promptBytes: utf8Bytes(full),
+    promptLines: countLines(full),
+    templateBytes: template.bytes,
+    promptPath: 'agent-prompt.md',
+  }
+}
+
+async function advance(state, loaded, workflowDir, runDir, workspace, secrets, signal) {
+  const { workflow } = loaded
+  const contextBase = { state, workflow, workflowDir, runDir, workspace, secrets, signal }
+  while (state.pc < workflow.steps.length) {
+    if (signal?.aborted) {
+      const record = state.steps[state.pc]
+      markStepFailed(state, record, { code: 'ABORTED', message: 'workflow was aborted before the next step started' })
+      await writeState(runDir, state)
+      return state
+    }
+    const index = state.pc
+    const step = workflow.steps[index]
+    const record = state.steps[index]
+    record.attempts = (record.attempts ?? 0) + 1
+    record.status = 'running'
+    record.startedAt = now()
+    delete record.finishedAt
+    delete record.error
+    state.status = 'running'
+    state.error = null
+    await writeState(runDir, state)
+
+    if (step.type === 'agent') {
+      if (!state.agent.submitted) {
+        try {
+          const metrics = await buildAgentPrompt(step, contextBase)
+          record.metrics = { ...(record.metrics ?? {}), ...metrics }
+          record.status = 'awaiting_agent'
+          delete record.finishedAt
+          state.status = 'awaiting_agent'
+          await writeState(runDir, state)
+          return state
+        } catch (error) {
+          const info = cleanError(error, secrets)
+          markStepFailed(state, record, info)
+          await writeState(runDir, state)
+          return state
+        }
+      }
+      record.status = 'completed'
+      record.finishedAt = now()
+      state.pc = index + 1
+      await writeState(runDir, state)
+      continue
+    }
+
+    try {
+      const patch = await executeLocalStep(step, contextBase)
+      const { ok, error, ...fields } = patch
+      Object.assign(record, fields)
+      if (ok === false) {
+        markStepFailed(state, record, error)
+        await writeState(runDir, state)
+        return state
+      }
+      if (record.outputRel) state.artifacts[record.id] = record.outputRel
+      record.status = 'completed'
+      record.finishedAt = now()
+      state.pc = index + 1
+      await writeState(runDir, state)
+    } catch (error) {
+      markStepFailed(state, record, cleanError(error, secrets))
+      await writeState(runDir, state)
+      return state
+    }
+  }
+  state.status = 'completed'
+  state.completedAt = now()
+  await writeState(runDir, state)
+  return state
+}
+
+/** After a crash the lock may have been removed manually; never resume a
+ * half-run step implicitly. Convert it to a retryable failure first. */
+async function recoverInterrupted(state, runDir) {
+  if (state.status !== 'running') return
+  const record = state.steps.find((step) => step.status === 'running') ?? state.steps[state.pc]
+  const info = { code: 'INTERRUPTED', message: 'the previous process stopped before this step completed; use retry after confirming no process is active' }
+  if (record) markStepFailed(state, record, info)
+  else {
+    state.status = 'failed'
+    state.error = { ...info, stepId: 'unknown' }
+  }
+  await writeState(runDir, state)
+}
+
+function previewText(fullText, maxBytes, fullAt) {
+  return truncateUtf8(fullText, Math.max(0, maxBytes), { fullAt })
+}
+
+async function formatAwaiting(state, runDir, workspace, maxBytes) {
+  const step = state.steps.find((item) => item.type === 'agent')
+  const relative = step?.metrics?.promptPath ?? 'agent-prompt.md'
+  const full = await readRunText(runDir, relative, 'agent prompt')
+  // The recipe's agent-step cap applies even when the caller allows a larger
+  // tool result. Only the stricter of the two limits is surfaced to the model.
+  const effectiveMax = Math.min(maxBytes, step?.maxBytes ?? maxBytes)
+  const header = `status: awaiting_agent\nrunId: ${state.runId}\nnext: Complete the prompt below, then call local_workflow with action "submit", this runId, and result.\n---\n`
+  if (utf8Bytes(header) >= effectiveMax) {
+    const compact = truncateUtf8(`${header}${full}`, effectiveMax, { fullAt: `${RUNS_REL}/${state.runId}/${relative}` })
+    return { text: compact.text, truncated: true }
+  }
+  const budget = effectiveMax - utf8Bytes(header)
+  const bounded = previewText(full, budget, `${RUNS_REL}/${state.runId}/${relative}`)
+  return { text: header + bounded.text, truncated: bounded.truncated }
+}
+
+async function formatCompleted(state, runDir, workspace, maxBytes, note) {
+  let outputRel = [...state.steps].reverse().find((step) => step.type !== 'agent' && step.outputRel)?.outputRel
+  let full
+  if (outputRel) {
+    full = await readRunText(runDir, outputRel, 'final output')
+  } else {
+    outputRel = 'agent-result.md'
+    full = await readRunText(runDir, outputRel, 'agent result')
+  }
+  full = redactText(full)
+  const workspaceRelative = `${RUNS_REL}/${state.runId}/${outputRel}`
+  let header = `status: completed\nrunId: ${state.runId}\nnext: none\noutput: ${workspaceRelative}\n`
+  if (note) header += `note: ${note}\n`
+  header += '---\n'
+  const budget = maxBytes - utf8Bytes(header)
+  if (budget <= 0) {
+    const bounded = truncateUtf8(`${header}${full}`, maxBytes, { fullAt: workspaceRelative })
+    return { text: bounded.text, truncated: true }
+  }
+  const bounded = previewText(full, budget, workspaceRelative)
+  return { text: header + bounded.text, truncated: bounded.truncated }
+}
+
+async function formatFailed(state, runDir, workspace, maxBytes) {
+  const info = state.error ?? { code: 'STEP_FAILED', message: 'the run failed without a recorded error', stepId: state.steps[state.pc]?.id ?? 'unknown' }
+  const record = state.steps.find((step) => step.id === info.stepId)
+  const safeMessage = redactText(String(info.message ?? 'step failed')).replace(/[\r\n]+/g, ' ').trim()
+  const compactMessage = sliceUtf8(safeMessage, 320)
+  const stateRelative = `${RUNS_REL}/${state.runId}/state.json`
+  let header = `status: failed\nrunId: ${state.runId}\nfailedStep: ${info.stepId ?? 'unknown'}\nerror: ${info.code}: ${compactMessage}\n`
+  header += `next: Fix the cause, then call local_workflow with action "retry" and this runId. Completed steps are kept.\n`
+  const logPaths = []
+  if (record?.stdoutLog) logPaths.push(`${RUNS_REL}/${state.runId}/${record.stdoutLog}`)
+  if (record?.stderrLog) logPaths.push(`${RUNS_REL}/${state.runId}/${record.stderrLog}`)
+  if (logPaths.length > 0) header += `logs: ${logPaths.join(' | ')}\n`
+  header += '---\n'
+  if (utf8Bytes(header) >= maxBytes) {
+    const compact = truncateUtf8(`${header}`, maxBytes, { fullAt: stateRelative })
+    return { text: compact.text, truncated: true }
+  }
+  let preview = ''
+  let previewAt = stateRelative
+  if (record?.stderrLog || record?.stdoutLog) {
+    try {
+      const errText = record.stderrLog ? await readRunText(runDir, record.stderrLog, 'stderr log') : ''
+      const outText = record.stdoutLog ? await readRunText(runDir, record.stdoutLog, 'stdout log') : ''
+      const chosen = errText.trim().length > 0 ? errText : outText
+      if (chosen.trim().length > 0) {
+        preview = `output preview (head):\n${chosen}`
+        previewAt = `${RUNS_REL}/${state.runId}/${errText.trim().length > 0 ? record.stderrLog : record.stdoutLog}`
+      }
+    } catch { /* a failed step may not have produced logs */ }
+  }
+  if (!preview) return { text: header, truncated: false }
+  const budget = maxBytes - utf8Bytes(header)
+  const bounded = previewText(preview, budget, previewAt)
+  let text = header + bounded.text
+  let truncated = bounded.truncated
+  if (utf8Bytes(text) > maxBytes) {
+    const again = truncateUtf8(text, maxBytes, { fullAt: stateRelative })
+    text = again.text
+    truncated = true
+  }
+  return { text, truncated }
+}
+
+async function formatCurrent(state, runDir, workspace, maxBytes, note) {
+  let result
+  if (state.status === 'awaiting_agent') result = await formatAwaiting(state, runDir, workspace, maxBytes)
+  else if (state.status === 'completed') result = await formatCompleted(state, runDir, workspace, maxBytes, note)
+  else if (state.status === 'failed') result = await formatFailed(state, runDir, workspace, maxBytes)
+  else throw new FlowError('STATE_CORRUPT', `run is in an unexpected state "${state.status}"`)
+  if (utf8Bytes(result.text) > maxBytes) {
+    const bounded = truncateUtf8(result.text, maxBytes, { fullAt: `${RUNS_REL}/${state.runId}/state.json` })
+    result = { text: bounded.text, truncated: true }
+  }
+  return { runId: state.runId, status: state.status, text: result.text, truncated: Boolean(result.truncated) }
+}
+
+function recordUsage(state, action, result, note) {
+  const bytes = utf8Bytes(result.text)
+  state.usage.modelVisibleBytes += bytes
+  state.usage.calls.push({ at: now(), action, bytes, truncated: Boolean(result.truncated), ...(note ? { note } : {}) })
+}
+
+async function finishCall(state, runDir, workspace, maxBytes, action, note) {
+  const result = await formatCurrent(state, runDir, workspace, maxBytes, note)
+  recordUsage(state, action, result, note)
+  await writeState(runDir, state)
+  return result
+}
+
+function describeInput(name, spec) {
+  const details = [spec.type]
+  if (spec.required) details.push('required')
+  else details.push('optional')
+  if (Object.hasOwn(spec, 'default')) details.push(`default=${JSON.stringify(spec.default)}`)
+  if (spec.secret) details.push('secret')
+  return `- ${name} (${details.join(', ')})${spec.description ? `: ${spec.description}` : ''}`
+}
+
+export async function listWorkflows({ workspace: workspaceInput, maxBytes: maxBytesInput } = {}) {
+  const maxBytes = normalizeMaxBytes(maxBytesInput)
+  const workspace = await prepareWorkspace(workspaceInput)
+  const catalog = await loadWorkflowCatalog(workspace)
+  let text
+  let truncated = false
+  if (catalog.length === 0) {
+    text = 'status: ok\nworkflows: none\nnext: Add a trusted recipe at .local-workflow/workflows/<name>.json, then call local_workflow with action "start".'
+  } else {
+    const lines = ['status: ok', 'workflows:']
+    for (const workflow of catalog) {
+      lines.push(`- ${workflow.name}${workflow.description ? `: ${workflow.description.replace(/[\r\n]+/g, ' ')}` : ''}`)
+      for (const [name, spec] of Object.entries(workflow.inputs)) lines.push(`  ${describeInput(name, spec)}`)
+    }
+    lines.push('next: Call local_workflow with action "start", a workflow name, and an inputs object.')
+    const joined = lines.join('\n')
+    const bounded = truncateUtf8(joined, maxBytes, { fullAt: '.local-workflow/workflows' })
+    text = bounded.text
+    truncated = bounded.truncated
+  }
+  return { status: 'ok', text, truncated }
+}
+
+/** Start a run and execute local steps until the agent pauses, fails, or finishes. */
+export async function startRun(options = {}) {
+  const maxBytes = normalizeMaxBytes(options.maxBytes)
+  const workspace = await prepareWorkspace(options.workspace)
+  const loaded = await readWorkflowFile(workspace, options.workflow)
+  const { values, secrets } = resolveInputs(loaded.workflow.inputs, options.inputs)
+  const { runId, runDir } = await newRunDir(workspace)
+  const state = initialState(runId, loaded, values)
+  await writeRunText(runDir, 'workflow.json', `${JSON.stringify(loaded.workflow, null, 2)}\n`, 'workflow snapshot')
+  await writeState(runDir, state)
+  return withRunLock(runDir, async () => {
+    // A new run cannot have a prior lock holder; the lock still covers the
+    // whole pipeline uniformly and protects against accidental concurrent calls.
+    const fresh = await readState(runDir)
+    await advance(fresh, loaded, loaded.workflowDir, runDir, workspace, secrets, options.signal)
+    return finishCall(fresh, runDir, workspace, maxBytes, 'start')
+  })
+}
+
+/** Submit the model's answer to the paused agent step and continue locally. */
+export async function submitRun(options = {}) {
+  const maxBytes = normalizeMaxBytes(options.maxBytes)
+  const workspace = await prepareWorkspace(options.workspace)
+  if (typeof options.result !== 'string' || options.result.trim().length === 0) {
+    throw new FlowError('RESULT_REQUIRED', 'result must be a non-empty string containing the answer to the agent prompt')
+  }
+  if (utf8Bytes(options.result) > MAX_RESULT_BYTES) {
+    throw new FlowError('RESULT_TOO_LARGE', `result exceeds ${MAX_RESULT_BYTES} bytes`)
+  }
+  const runDir = await existingRunDir(workspace, options.runId)
+  return withRunLock(runDir, async () => {
+    const state = await readState(runDir)
+    await recoverInterrupted(state, runDir)
+    if (state.status === 'completed') {
+      return finishCall(state, runDir, workspace, maxBytes, 'submit', 'result ignored because the run was already completed')
+    }
+    if (state.status === 'failed') {
+      return finishCall(state, runDir, workspace, maxBytes, 'submit', 'submit not accepted while failed; use retry')
+    }
+    if (state.status !== 'awaiting_agent') {
+      throw new FlowError('RUN_STATE_INVALID', `run ${state.runId} is not awaiting an agent result`)
+    }
+    const snapshot = await readRunText(runDir, 'workflow.json', 'workflow snapshot')
+    let parsed
+    try {
+      parsed = JSON.parse(snapshot)
+    } catch {
+      throw new FlowError('STATE_CORRUPT', 'workflow snapshot is not valid JSON')
+    }
+    const workflow = normalizeWorkflow(parsed, { expectedName: state.workflow })
+    const secrets = secretsFor(workflow, state)
+    await writeRunText(runDir, 'agent-result.md', options.result, 'agent result')
+    state.agent.submitted = true
+    state.agent.submittedAt = now()
+    state.agent.answerBytes = utf8Bytes(options.result)
+    state.agent.answerLines = countLines(options.result)
+    state.artifacts[state.agent.stepId] = 'agent-result.md'
+    state.status = 'running'
+    await writeState(runDir, state)
+    // workflow.json already stores the normalized workflow. Its templates and
+    // command scripts are read from the workspace at resume time.
+    const workflowDir = path.join(workspace, '.local-workflow', 'workflows')
+    await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secrets, options.signal)
+    return finishCall(state, runDir, workspace, maxBytes, 'submit')
+  })
+}
+
+/** Read a run and, when paused, reissue only its bounded current prompt. */
+export async function getRunStatus(options = {}) {
+  const maxBytes = normalizeMaxBytes(options.maxBytes)
+  const workspace = await prepareWorkspace(options.workspace)
+  const runDir = await existingRunDir(workspace, options.runId)
+  return withRunLock(runDir, async () => {
+    const state = await readState(runDir)
+    await recoverInterrupted(state, runDir)
+    return finishCall(state, runDir, workspace, maxBytes, 'status')
+  })
+}
+
+/** Retry only the failed step; previously completed local steps stay completed. */
+export async function retryRun(options = {}) {
+  const maxBytes = normalizeMaxBytes(options.maxBytes)
+  const workspace = await prepareWorkspace(options.workspace)
+  const runDir = await existingRunDir(workspace, options.runId)
+  return withRunLock(runDir, async () => {
+    const state = await readState(runDir)
+    await recoverInterrupted(state, runDir)
+    if (state.status !== 'failed') {
+      return finishCall(state, runDir, workspace, maxBytes, 'retry', 'retry ignored because the run is not failed')
+    }
+    const failedIndex = state.steps.findIndex((step) => step.status === 'failed')
+    if (failedIndex < 0) throw new FlowError('STATE_CORRUPT', 'failed run has no failed step to retry')
+    const record = state.steps[failedIndex]
+    record.status = 'pending'
+    delete record.error
+    delete record.finishedAt
+    state.pc = failedIndex
+    state.error = null
+    state.status = 'running'
+    delete state.completedAt
+    await writeState(runDir, state)
+    const snapshot = await readRunText(runDir, 'workflow.json', 'workflow snapshot')
+    let parsed
+    try {
+      parsed = JSON.parse(snapshot)
+    } catch {
+      throw new FlowError('STATE_CORRUPT', 'workflow snapshot is not valid JSON')
+    }
+    const workflow = normalizeWorkflow(parsed, { expectedName: state.workflow })
+    const workflowDir = path.join(workspace, '.local-workflow', 'workflows')
+    await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secretsFor(workflow, state), options.signal)
+    return finishCall(state, runDir, workspace, maxBytes, 'retry')
+  })
+}
+
+/** Test/benchmark helper: read durable state without taking the run lock. */
+export async function inspectRun(workspaceInput, runId) {
+  const workspace = await prepareWorkspace(workspaceInput)
+  const runDir = await existingRunDir(workspace, runId)
+  return readState(runDir)
+}
+
+export { tailUtf8 }

@@ -1,0 +1,61 @@
+{
+  "name": "dsh-local-workflow",
+  "version": "0.1.0",
+  "description": "A host-only DeepSeek Harness workflow runner that keeps deterministic work local and returns only bounded context to the model.",
+  "license": "MIT",
+  "author": "Local Workflow contributors",
+  "homepage": "https://github.com/JY129279/dsh-local-workflow#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JY129279/dsh-local-workflow.git"
+  },
+  "bugs": {
+    "url": "https://github.com/JY129279/dsh-local-workflow/issues"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "src",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "examples/demo.mjs",
+    "examples/reading-digest/notes",
+    "examples/reading-digest/scripts",
+    "examples/reading-digest/.local-workflow/workflows",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.2",
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "test": "node --test test/engine.test.mjs test/security-and-limits.test.mjs test/package-and-tool.test.mjs",
+    "demo": "node examples/demo.mjs",
+    "benchmark": "node bench/benchmark.mjs"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "plugin",
+    "workflow",
+    "agent-workflow",
+    "local-first",
+    "token-efficiency"
+  ]
+}

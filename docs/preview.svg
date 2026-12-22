@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" fill="none">
+  <defs>
+    <linearGradient id="ffPreviewPaper" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#F7FBFA"/>
+      <stop offset="1" stop-color="#EAF4F3"/>
+    </linearGradient>
+    <linearGradient id="ffPreviewFunnel" x1="190" y1="70" x2="260" y2="225" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B95A3"/>
+      <stop offset="1" stop-color="#246A7A"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="624" height="284" rx="24" fill="url(#ffPreviewPaper)" stroke="#CDE1DF" stroke-width="2"/>
+
+  <!-- Raw source documents: deliberately bulky, all kept local. -->
+  <rect x="44" y="58" width="110" height="154" rx="10" fill="#B7D6D8"/>
+  <rect x="52" y="66" width="110" height="154" rx="10" fill="#CBE2E2"/>
+  <rect x="60" y="74" width="110" height="154" rx="10" fill="#DCEBEA"/>
+  <rect x="68" y="82" width="110" height="154" rx="10" fill="#FFFFFF" stroke="#94BEC1" stroke-width="2"/>
+  <rect x="82" y="98" width="60" height="8" rx="4" fill="#3C8795"/>
+  <rect x="82" y="118" width="82" height="5" rx="2.5" fill="#B7CDD0"/>
+  <rect x="82" y="131" width="76" height="5" rx="2.5" fill="#B7CDD0"/>
+  <rect x="82" y="144" width="82" height="5" rx="2.5" fill="#B7CDD0"/>
+  <rect x="82" y="157" width="58" height="5" rx="2.5" fill="#B7CDD0"/>
+  <rect x="82" y="178" width="82" height="5" rx="2.5" fill="#D7E4E5"/>
+  <rect x="82" y="191" width="68" height="5" rx="2.5" fill="#D7E4E5"/>
+  <rect x="82" y="204" width="78" height="5" rx="2.5" fill="#D7E4E5"/>
+
+  <!-- Raw material flows into a local deterministic funnel. -->
+  <path d="M184 157C202 157 202 132 220 132" stroke="#6F9AA2" stroke-width="3" stroke-linecap="round"/>
+  <path d="M184 191C204 191 202 197 220 197" stroke="#6F9AA2" stroke-width="3" stroke-linecap="round"/>
+  <path d="M181 170H209" stroke="#6F9AA2" stroke-width="3" stroke-linecap="round"/>
+  <path d="M211 162L222 170L211 178V162Z" fill="#6F9AA2"/>
+
+  <!-- One funnel, three dots collapsing into a tiny useful prompt. -->
+  <circle cx="238" cy="116" r="7" fill="#D9A14A"/>
+  <circle cx="254" cy="105" r="5" fill="#87B5BB"/>
+  <circle cx="246" cy="91" r="4" fill="#C7DCDD"/>
+  <path d="M206 124H288C297 124 301 135 294 142L266 174V220C266 227 260 230 254 233L245 238C237 242 228 236 228 227V174L200 142C193 135 197 124 206 124Z" fill="url(#ffPreviewFunnel)"/>
+  <path d="M222 138H272L263 151H231L222 138Z" fill="#F3FAFA" fill-opacity=".26"/>
+
+  <!-- Narrow output: a compact bounded prompt card. -->
+  <path d="M300 194C316 194 312 165 328 165" stroke="#6F9AA2" stroke-width="3" stroke-linecap="round"/>
+  <path d="M310 181C324 181 318 181 330 181" stroke="#D9A14A" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="322" cy="180" r="3.5" fill="#D9A14A"/>
+  <circle cx="322" cy="167" r="3" fill="#6F9AA2"/>
+  <rect x="334" y="123" width="116" height="84" rx="13" fill="#FFFFFF" stroke="#2E7F8D" stroke-width="3"/>
+  <rect x="350" y="141" width="52" height="8" rx="4" fill="#2E7F8D"/>
+  <rect x="350" y="160" width="80" height="5" rx="2.5" fill="#AEC9CC"/>
+  <rect x="350" y="173" width="66" height="5" rx="2.5" fill="#AEC9CC"/>
+  <rect x="350" y="186" width="74" height="5" rx="2.5" fill="#D2E2E3"/>
+  <circle cx="430" cy="200" r="4" fill="#D9A14A"/>
+
+  <!-- Model judgment is the only pause; local steps then save the result. -->
+  <path d="M454 165H496" stroke="#6F9AA2" stroke-width="3" stroke-linecap="round"/>
+  <path d="M496 155L512 165L496 175V155Z" fill="#6F9AA2"/>
+
+  <rect x="494" y="55" width="102" height="154" rx="12" fill="#FFFFFF" stroke="#2E7F8D" stroke-width="3"/>
+  <rect x="518" y="72" width="54" height="9" rx="4.5" fill="#2E7F8D"/>
+  <rect x="512" y="99" width="66" height="5" rx="2.5" fill="#AEC9CC"/>
+  <rect x="512" y="113" width="52" height="5" rx="2.5" fill="#AEC9CC"/>
+  <rect x="512" y="127" width="62" height="5" rx="2.5" fill="#AEC9CC"/>
+  <rect x="512" y="146" width="66" height="5" rx="2.5" fill="#D2E2E3"/>
+  <rect x="512" y="160" width="44" height="5" rx="2.5" fill="#D2E2E3"/>
+  <rect x="512" y="174" width="58" height="5" rx="2.5" fill="#D2E2E3"/>
+  <circle cx="592" cy="204" r="22" fill="#D9A14A" stroke="#F7FBFA" stroke-width="4"/>
+  <path d="M582 204L589 211L603 196" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Muted rails frame the long input and short output without lettering. -->
+  <path d="M46 270H186" stroke="#B7D1D2" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="46" cy="270" r="4" fill="#B7D1D2"/>
+  <path d="M334 270H590" stroke="#B7D1D2" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="590" cy="270" r="4" fill="#B7D1D2"/>
+  <circle cx="418" cy="270" r="7" fill="#D9A14A"/>
+  <path d="M418 42V52M412 47H424" stroke="#6F9AA2" stroke-width="3" stroke-linecap="round"/>
+  <path d="M432 39V44M429.5 41.5H434.5" stroke="#6F9AA2" stroke-width="2.5" stroke-linecap="round"/>
+</svg>
