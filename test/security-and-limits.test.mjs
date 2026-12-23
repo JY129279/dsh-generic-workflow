@@ -177,11 +177,13 @@ test('agent maxBytes and tool maxBytes bound prompts and previews without corrup
   assert.equal(state.usage.calls[0].bytes, utf8Bytes(smallToolCap.text))
   assert.equal(state.usage.calls[0].truncated, true)
 
-  // Recipe cap (512) is stricter than this caller's cap (4096).
+  // The status body still obeys the recipe cap (512), then appends the compact
+  // agentUsage footer within the caller's 4096-byte tool cap.
   const recipeCap = await getRunStatus({ workspace, runId: smallToolCap.runId, maxBytes: 4096 })
-  assert.ok(utf8Bytes(recipeCap.text) <= 512)
-  assert.ok(utf8Bytes(recipeCap.text) > 300)
+  assert.ok(utf8Bytes(recipeCap.text) <= 4096)
+  assert.ok(utf8Bytes(recipeCap.text) > 512)
   assert.match(recipeCap.text, /truncated/)
+  assert.match(recipeCap.text, /\nagentUsage: unavailable \(no usage reader was supplied by the host\)$/)
   assert.equal(recipeCap.truncated, true)
 
   const answer = '结论🙂'.repeat(2500)
@@ -194,7 +196,8 @@ test('agent maxBytes and tool maxBytes bound prompts and previews without corrup
   assert.equal(await readText(workspace, `.generic-workflow/runs/${smallToolCap.runId}/saved.txt`), answer)
   state = await inspectRun(workspace, smallToolCap.runId)
   assert.equal(state.usage.calls.length, 3)
-  assert.ok(state.usage.calls.every((call) => call.bytes <= 512))
+  assert.ok(state.usage.calls.every((call) => call.bytes <= 4096))
+  assert.ok(state.usage.calls[0].bytes <= 300 && state.usage.calls[2].bytes <= 300)
   assert.equal(state.usage.modelVisibleBytes, state.usage.calls.reduce((sum, call) => sum + call.bytes, 0))
 })
 

@@ -5,6 +5,8 @@
 import { createGenericWorkflowTool } from './src/tool.js'
 
 export const name = 'generic-workflow'
+// sessionProjections is read opportunistically for usage; it is not a hard
+// dependency, so the workflow still runs on hosts without token accounting.
 export const inject = ['tools', 'workingDirectory']
 
 /**

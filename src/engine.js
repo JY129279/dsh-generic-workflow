@@ -21,6 +21,7 @@ import {
   MAX_CONTEXT_FILE_BYTES, MAX_RESULT_BYTES, MAX_TEMPLATE_BYTES, MAX_WORKFLOW_BYTES,
   normalizeWorkflow, resolveInputs, WORKFLOW_NAME,
 } from './workflow.js'
+import { approvalFingerprint, evaluateCommandPolicy, isRememberedApproval, rememberApproval } from './policy.js'
 
 export const DEFAULT_MAX_BYTES = 4096
 export const MIN_MAX_BYTES = 256
@@ -171,6 +172,8 @@ function syncLocalTotals(state) {
     for (const key of Object.keys(local)) local[key] += Number(step.metrics[key] ?? 0)
   }
   state.usage.local = local
+  const agentUsage = state.agent?.usage
+  state.usage.agent = { reported: Boolean(agentUsage?.reported), totalTokens: Number.isFinite(agentUsage?.totalTokens) ? agentUsage.totalTokens : null }
 }
 
 async function writeState(runDir, state) {
@@ -268,11 +271,18 @@ function initialState(runId, loaded, inputs) {
     inputs,
     steps: workflow.steps.map(initialStepState),
     artifacts: {},
-    agent: { stepId: agent.id, submitted: false },
+    agent: {
+      stepId: agent.id,
+      submitted: false,
+      // Filled by optional Host-supplied usage snapshots. Never fabricated.
+      usage: { reported: false, status: 'not-measured', source: null, baseline: null, interval: null, totalTokens: null, budget: null },
+    },
     error: null,
     usage: {
       modelVisibleBytes: 0,
       calls: [],
+      agent: { reported: false, totalTokens: null },
+      budget: { limitTokens: null, enforced: false },
       local: { bytesIn: 0, linesIn: 0, bytesOut: 0, linesOut: 0 },
     },
   }
@@ -573,6 +583,7 @@ function commandDisplay(executable, args, secrets) {
 
 async function commandStep(step, context) {
   const { state, workflow, runDir, workspace, workflowDir, secrets, signal } = context
+  const runtime = context.runtime ?? {}
   const templateContext = { state, workflow, workflowDir, runDir, workspace, inputs: state.inputs }
   const args = []
   for (const argument of step.args) args.push(await renderTemplate(argument, templateContext))
@@ -586,6 +597,46 @@ async function commandStep(step, context) {
     GENERIC_WORKFLOW_NAME: workflow.name,
     GENERIC_WORKFLOW_RUN_DIR: runDir,
     GENERIC_WORKFLOW_WORKSPACE: workspace,
+  }
+  const invocationDisplay = commandDisplay(step.command[0], invocationArgs, secrets)
+  const verdict = evaluateCommandPolicy(workflow, step, step.command[0], invocationArgs)
+  let approval = verdict.decision === 'allow' ? 'not-required' : verdict.decision
+  if (verdict.decision === 'deny') {
+    throw new FlowError('COMMAND_DENIED', `steps.${step.id}.policy denied "${invocationDisplay}" (${verdict.source}: ${verdict.reason}); remove or change the rule/step policy if this command is genuinely trusted`)
+  }
+  if (verdict.decision === 'ask') {
+    const fingerprint = approvalFingerprint(cwdInfo.absolute, step.command[0], invocationArgs)
+    const remembered = await isRememberedApproval({ workspace, sessionId: runtime.sessionId, fingerprint })
+    if (remembered) {
+      approval = 'approved-remembered'
+    } else {
+      if (typeof runtime.approve !== 'function') {
+        throw new FlowError('COMMAND_APPROVAL_REQUIRED', `steps.${step.id} needs approval to run "${invocationDisplay}" (${verdict.source}: ${verdict.reason}) but no interactive approval channel is available; run it from the Generic Workflow CLI or an embedding that supplies approve(), or adjust the trusted recipe policy`)
+      }
+      let granted
+      try {
+        granted = await runtime.approve({ stepId: step.id, command: invocationDisplay, executable: redactText(step.command[0], secrets), args: invocationArgs.map((arg) => redactText(arg, secrets)), policySource: verdict.source, reason: verdict.reason })
+      } catch (error) {
+        throw new FlowError('COMMAND_APPROVAL_UNAVAILABLE', `steps.${step.id} approval prompt failed: ${redactText(error?.message ?? String(error), secrets)}`)
+      }
+      const accepted = granted === true || granted === 'once' || granted === 'always' || granted === 'remember' || granted?.approved === true
+      if (!accepted) {
+        throw new FlowError('COMMAND_APPROVAL_REJECTED', `steps.${step.id} was not approved for "${invocationDisplay}"; command was not started. Ask the user again with retry if needed`)
+      }
+      approval = 'approved-once'
+      const wantsMemory = runtime.rememberApproved === true || granted === 'always' || granted === 'remember' || granted?.remember === true
+      if (wantsMemory && !runtime.sessionId) {
+        throw new FlowError('APPROVAL_MEMORY_UNAVAILABLE', `steps.${step.id} was approved once, but rememberApproved needs a stable sessionId; command was not started. Retry with a session or without rememberApproved`)
+      }
+      if (wantsMemory) {
+        try {
+          // Only the exact-invocation fingerprint is persisted, never argv text.
+          if (await rememberApproval({ workspace, sessionId: runtime.sessionId, fingerprint })) approval = 'approved-remembered'
+        } catch (error) {
+          throw new FlowError('APPROVAL_MEMORY_FAILED', `steps.${step.id} was approved once, but its session approval could not be saved: ${redactText(error?.message ?? String(error), secrets)}; command was not started. Fix the approvals path or retry without rememberApproved`)
+        }
+      }
+    }
   }
   const outcome = await runProcess(step.command[0], invocationArgs, {
     cwd: cwdInfo.absolute, env, timeoutMs: step.timeoutMs, captureLimit: MAX_CAPTURE_BYTES, signal,
@@ -613,7 +664,10 @@ async function commandStep(step, context) {
     stderrLog: stderrRel,
     ...(failure ? { error: cleanError(failure, secrets) } : {}),
     metrics: {
-      command: commandDisplay(step.command[0], invocationArgs, secrets),
+      command: invocationDisplay,
+      policyDecision: verdict.decision,
+      policySource: verdict.source,
+      approval,
       exitCode: outcome.code,
       durationMs: outcome.durationMs,
       stdoutBytes: outcome.stdoutBytes,
@@ -678,9 +732,88 @@ async function buildAgentPrompt(step, context) {
   }
 }
 
-async function advance(state, loaded, workflowDir, runDir, workspace, secrets, signal) {
+const USAGE_KEYS = ['uncachedInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']
+
+function normalizeUsageTotals(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const totals = {}
+  let seen = 0
+  for (const key of USAGE_KEYS) {
+    const value = raw[key]
+    if (value === undefined) { totals[key] = 0; continue }
+    if (!Number.isFinite(value) || value < 0) return null
+    totals[key] = Math.trunc(value)
+    seen += 1
+  }
+  return seen > 0 ? totals : null
+}
+
+const usageTotal = (totals) => USAGE_KEYS.reduce((sum, key) => sum + Number(totals?.[key] ?? 0), 0)
+
+async function captureUsageBaseline(state, runtime) {
+  const usage = state.agent.usage ?? (state.agent.usage = {})
+  usage.budget = usage.budget ?? null
+  if (typeof runtime.readUsage !== 'function') {
+    Object.assign(usage, { reported: false, status: 'unavailable', source: usage.source ?? null, reason: 'no usage reader was supplied by the host', baseline: null, interval: null, totalTokens: null })
+    return
+  }
+  try {
+    const raw = await runtime.readUsage()
+    const totals = normalizeUsageTotals(raw)
+    if (!totals) {
+      Object.assign(usage, { reported: false, status: 'unavailable', source: runtime.usageSource ?? 'host-usage-reader', reason: 'host returned no provider token totals', baseline: null, interval: null, totalTokens: null })
+      return
+    }
+    Object.assign(usage, { reported: false, status: 'measuring', source: runtime.usageSource ?? 'host-usage-reader', baseline: { capturedAt: now(), totals }, interval: null, totalTokens: null, attribution: 'session provider-usage delta from agent pause to submit; other calls in the same session may be included' })
+    delete usage.reason
+  } catch (error) {
+    Object.assign(usage, { reported: false, status: 'unavailable', source: runtime.usageSource ?? 'host-usage-reader', reason: `usage snapshot failed: ${error?.message ?? error}`, baseline: null, interval: null, totalTokens: null })
+  }
+}
+
+async function finalizeAgentUsage(state, runtime) {
+  const usage = state.agent.usage ?? (state.agent.usage = {})
+  if (!usage.baseline) return
+  if (typeof runtime.readUsage !== 'function') {
+    Object.assign(usage, { reported: false, status: 'unavailable', reason: 'no usage reader was supplied at submit' })
+    return
+  }
+  try {
+    const totals = normalizeUsageTotals(await runtime.readUsage())
+    if (!totals) {
+      Object.assign(usage, { reported: false, status: 'unavailable', reason: 'host returned no provider token totals at submit', interval: null, totalTokens: null })
+      return
+    }
+    const interval = {}
+    for (const key of USAGE_KEYS) {
+      const delta = totals[key] - Number(usage.baseline.totals[key] ?? 0)
+      if (delta < 0) {
+        Object.assign(usage, { reported: false, status: 'unavailable', reason: 'host usage totals moved backwards; interval not attributable', interval: null, totalTokens: null })
+        return
+      }
+      interval[key] = delta
+    }
+    Object.assign(usage, { reported: true, status: 'measured', source: runtime.usageSource ?? 'host-usage-reader', interval, totalTokens: usageTotal(interval), measuredAt: now() })
+    delete usage.reason
+  } catch (error) {
+    Object.assign(usage, { reported: false, status: 'unavailable', reason: `usage snapshot failed: ${error?.message ?? error}`, interval: null, totalTokens: null })
+  }
+}
+
+export function agentUsageSummary(state) {
+  const usage = state?.agent?.usage
+  if (!usage || usage.status === 'not-measured') return 'agentUsage: unavailable (not measured)'
+  if (usage.status === 'measuring') return 'agentUsage: measuring (baseline captured; reports after submit)'
+  if (!usage.reported) return `agentUsage: unavailable (${oneLine(usage.reason ?? usage.status ?? 'not reported', 160)})`
+  const u = usage.interval
+  if (!u || !Number.isFinite(usage.totalTokens)) return 'agentUsage: unavailable (malformed reported usage)'
+  const source = oneLine(usage.source ?? 'unknown-source', 80).replace(/\s+/g, '_') || 'unknown-source'
+  return `agentUsage: reported total=${usage.totalTokens} uncachedInput=${u.uncachedInputTokens} output=${u.outputTokens} cacheRead=${u.cacheReadTokens} cacheWrite=${u.cacheWriteTokens} source=${source} attribution=session-delta`
+}
+
+async function advance(state, loaded, workflowDir, runDir, workspace, secrets, signal, runtime = {}) {
   const { workflow } = loaded
-  const contextBase = { state, workflow, workflowDir, runDir, workspace, secrets, signal }
+  const contextBase = { state, workflow, workflowDir, runDir, workspace, secrets, signal, runtime }
   while (state.pc < workflow.steps.length) {
     if (signal?.aborted) {
       const record = state.steps[state.pc]
@@ -705,6 +838,7 @@ async function advance(state, loaded, workflowDir, runDir, workspace, secrets, s
         try {
           const metrics = await buildAgentPrompt(step, contextBase)
           record.metrics = { ...(record.metrics ?? {}), ...metrics }
+          await captureUsageBaseline(state, runtime)
           record.status = 'awaiting_agent'
           delete record.finishedAt
           state.status = 'awaiting_agent'
@@ -871,7 +1005,23 @@ function recordUsage(state, action, result, note) {
 }
 
 async function finishCall(state, runDir, workspace, maxBytes, action, note) {
-  const result = await formatCurrent(state, runDir, workspace, maxBytes, note)
+  let result = await formatCurrent(state, runDir, workspace, maxBytes, note)
+  if (action === 'status') {
+    const footer = `\n${agentUsageSummary(state)}`
+    const footerBytes = utf8Bytes(footer)
+    if (utf8Bytes(result.text) + footerBytes <= maxBytes) {
+      result.text += footer
+    } else if (footerBytes < maxBytes) {
+      // Preserve the compact usage line even when the body itself needs a
+      // truncation marker: reformat the body in the remaining byte budget.
+      const base = await formatCurrent(state, runDir, workspace, maxBytes - footerBytes, note)
+      result.text = base.text + footer
+      result.truncated = true
+    } else {
+      result.text = truncateUtf8(`${result.text}${footer}`, maxBytes, { fullAt: `${RUNS_REL}/${state.runId}/state.json` }).text
+      result.truncated = true
+    }
+  }
   recordUsage(state, action, result, note)
   await writeState(runDir, state)
   return result
@@ -923,7 +1073,7 @@ export async function startRun(options = {}) {
     // A new run cannot have a prior lock holder; the lock still covers the
     // whole pipeline uniformly and protects against accidental concurrent calls.
     const fresh = await readState(runDir)
-    await advance(fresh, loaded, loaded.workflowDir, runDir, workspace, secrets, options.signal)
+    await advance(fresh, loaded, loaded.workflowDir, runDir, workspace, secrets, options.signal, options)
     return finishCall(fresh, runDir, workspace, maxBytes, 'start')
   })
 }
@@ -966,12 +1116,16 @@ export async function submitRun(options = {}) {
     state.agent.answerBytes = utf8Bytes(options.result)
     state.agent.answerLines = countLines(options.result)
     state.artifacts[state.agent.stepId] = 'agent-result.md'
+    // Finalize the observed interval before the durable submitted/running
+    // transition. If the process dies after this write, a later retry never
+    // has to guess usage or leave the run stuck in "measuring".
+    await finalizeAgentUsage(state, options)
     state.status = 'running'
     await writeState(runDir, state)
     // workflow.json already stores the normalized workflow. Its templates and
     // command scripts are read from the workspace at resume time.
     const workflowDir = path.join(workspace, '.generic-workflow', 'workflows')
-    await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secrets, options.signal)
+    await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secrets, options.signal, options)
     return finishCall(state, runDir, workspace, maxBytes, 'submit')
   })
 }
@@ -1019,7 +1173,8 @@ export async function retryRun(options = {}) {
     }
     const workflow = normalizeWorkflow(parsed, { expectedName: state.workflow })
     const workflowDir = path.join(workspace, '.generic-workflow', 'workflows')
-    await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secretsFor(workflow, state), options.signal)
+    if (state.agent.submitted && state.agent.usage?.status === 'measuring') await finalizeAgentUsage(state, options)
+    await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secretsFor(workflow, state), options.signal, options)
     return finishCall(state, runDir, workspace, maxBytes, 'retry')
   })
 }
@@ -1029,6 +1184,137 @@ export async function inspectRun(workspaceInput, runId) {
   const workspace = await prepareWorkspace(workspaceInput)
   const runDir = await existingRunDir(workspace, runId)
   return readState(runDir)
+}
+
+/** Static recipe check. Never executes a command or creates a run. */
+export async function lintWorkflow({ workspace: workspaceInput, workflow: name, maxBytes: maxBytesInput } = {}) {
+  const maxBytes = normalizeMaxBytes(maxBytesInput)
+  const workspace = await prepareWorkspace(workspaceInput)
+  const errors = []
+  const warnings = []
+  let loaded
+  try {
+    loaded = await readWorkflowFile(workspace, name)
+  } catch (error) {
+    const text = `status: error\nworkflow: ${String(name ?? '')}\nerrors:\n- ${error instanceof FlowError ? `${error.code}: ` : ''}${error?.message ?? error}\nnext: Fix the recipe JSON, then run action "lint" again.`
+    return { status: 'error', text: truncateUtf8(text, maxBytes, { fullAt: '.generic-workflow/workflows' }).text, truncated: utf8Bytes(text) > maxBytes, errors: [{ code: error?.code ?? 'LINT_FAILED', message: error?.message ?? String(error) }], warnings }
+  }
+  const { workflow, workflowDir } = loaded
+  const produced = new Set()
+  for (const step of workflow.steps) {
+    if (step.type === 'agent') {
+      for (const relative of step.context) {
+        if (produced.has(relative)) continue
+        // A command can still create this file at runtime; lint cannot know its side effects.
+        warnings.push(`steps.${step.id}.context: "${relative}" is not declared as an earlier collect/render/write output; it must exist at runtime (for example produced by a command) or the run will stop before the agent step`)
+      }
+    }
+    if (step.type === 'command') {
+      // Match the runtime shape (argv excludes the executable). Templated args
+      // are checked as written; if they contain placeholders the rendered
+      // invocation can still produce a different decision at runtime.
+      const rawArgs = [...step.command.slice(1), ...step.args]
+      const verdict = evaluateCommandPolicy(workflow, step, step.command[0], rawArgs)
+      const dynamicArgs = step.args.some((argument) => argument.includes('{{'))
+      const caveat = dynamicArgs ? ' Template arguments may change this decision after rendering; lint cannot evaluate inputs.' : ''
+      if (verdict.decision === 'ask') warnings.push(`steps.${step.id}.policy: command may require interactive approval (${verdict.source}); non-interactive callers fail closed with COMMAND_APPROVAL_REQUIRED.${caveat}`)
+      if (verdict.decision === 'deny') warnings.push(`steps.${step.id}.policy: command is statically denied by ${verdict.source}; the run will fail before spawning it.${caveat}`)
+    }
+    const templateRef = step.type === 'render' ? ['template', step.template] : step.type === 'agent' && step.promptFile ? ['promptFile', step.promptFile] : null
+    if (templateRef) {
+      const [field, relative] = templateRef
+      try {
+        const located = await realExistingInside(workflowDir, relative, `steps.${step.id}.${field}`)
+        const stat = await fs.stat(located.absolute)
+        if (!stat.isFile()) errors.push(`steps.${step.id}.${field}: "${relative}" is not a regular file`)
+        else if (stat.size > MAX_TEMPLATE_BYTES) errors.push(`steps.${step.id}.${field}: "${relative}" exceeds ${MAX_TEMPLATE_BYTES} bytes`)
+      } catch (error) {
+        errors.push(`steps.${step.id}.${field}: ${error?.code === 'PATH_NOT_FOUND' ? `file "${relative}" does not exist relative to the recipe directory` : (error?.message ?? String(error))}`)
+      }
+    }
+    if (step.outputRel ?? step.to) produced.add(step.outputRel ?? step.to)
+  }
+  const agentSteps = workflow.steps.filter((step) => step.type === 'agent')
+  const lines = [`status: ${errors.length ? 'error' : 'ok'}`, `workflow: ${workflow.name}`, `steps: ${workflow.steps.length}`, `agentSteps: ${agentSteps.length}`, `commandPolicyDefault: ${workflow.commandPolicy.default}`]
+  if (errors.length) lines.push('errors:', ...errors.map((item) => `- ${item}`))
+  if (warnings.length) lines.push('warnings:', ...warnings.map((item) => `- ${item}`))
+  lines.push(errors.length ? 'next: Fix the fields above, then run action "lint" again.' : 'next: Static checks passed. Call action "start" to execute; runtime checks (inputs, files produced by commands, approvals) still apply.')
+  const joined = lines.join('\n')
+  const bounded = truncateUtf8(joined, maxBytes, { fullAt: '.generic-workflow/workflows' })
+  return { status: errors.length ? 'error' : 'ok', text: bounded.text, truncated: bounded.truncated, errors, warnings }
+}
+
+function oneLine(value, limit = 180) {
+  const flat = String(value).replace(/\s+/g, ' ').trim()
+  return flat.length > limit ? `${flat.slice(0, limit)}…` : flat
+}
+
+function stepTiming(record, metrics, nowMs) {
+  if (Number.isFinite(metrics.durationMs)) return `durationMs=${metrics.durationMs}`
+  const started = Date.parse(record.startedAt ?? '')
+  if (!Number.isFinite(started)) return null
+  const finished = Date.parse(record.finishedAt ?? '')
+  if (Number.isFinite(finished)) return `durationMs=${Math.max(0, finished - started)}`
+  if (record.status === 'running' || record.status === 'awaiting_agent') return `elapsedMs=${Math.max(0, nowMs - started)}`
+  return null
+}
+
+/** Bounded human/model-readable execution trace for the `inspect` action. */
+export async function inspectRunTrace({ workspace: workspaceInput, runId, maxBytes: maxBytesInput } = {}) {
+  const maxBytes = normalizeMaxBytes(maxBytesInput)
+  const workspace = await prepareWorkspace(workspaceInput)
+  const runDir = await existingRunDir(workspace, runId)
+  const state = await readState(runDir)
+  let secrets = []
+  try {
+    // The snapshot is local engine data. Only use it to identify declared
+    // secret inputs so previews cannot echo them back to the model.
+    const snapshot = normalizeWorkflow(JSON.parse(await readRunText(runDir, 'workflow.json', 'workflow snapshot')), { expectedName: state.workflow })
+    secrets = secretsFor(snapshot, state)
+  } catch { /* previews are still redacted for recognizable credential shapes */ }
+  const nowMs = Date.now()
+  const lines = [`status: ok`, `runStatus: ${state.status}`, `runId: ${state.runId}`, `workflow: ${state.workflow}`, `createdAt: ${state.createdAt}`, `updatedAt: ${state.updatedAt}`, agentUsageSummary(state), 'steps:']
+  for (let index = 0; index < state.steps.length; index++) {
+    const record = state.steps[index]
+    const m = record.metrics ?? {}
+    const bits = [`${index + 1}. ${record.id}`, `[${record.type}]`, record.status, `attempts=${record.attempts ?? 0}`, `startedAt=${record.startedAt ?? '-'}`, `finishedAt=${record.finishedAt ?? '-'}`]
+    const timing = stepTiming(record, m, nowMs)
+    if (timing) bits.push(timing)
+    if (record.type === 'command') bits.push(`exitCode=${m.exitCode ?? '-'}`, `stdoutBytes=${m.stdoutBytes ?? 0}`, `stderrBytes=${m.stderrBytes ?? 0}`, `policy=${m.approval ?? m.policyDecision ?? '-'}`)
+    if (m.bytesOut !== undefined) bits.push(`bytesOut=${m.bytesOut}`)
+    lines.push(bits.join(' '))
+    if (record.error) lines.push(`   error: ${record.error.code}: ${oneLine(record.error.message ?? '', 240)}`)
+    const previews = []
+    if (record.type === 'command') {
+      for (const [name, logRel, byteCount] of [['stdout', record.stdoutLog, m.stdoutBytes], ['stderr', record.stderrLog, m.stderrBytes]]) {
+        if (!logRel || !(Number(byteCount) > 0)) continue
+        try {
+          const raw = redactText(await readRunText(runDir, logRel, `${name} preview`), secrets)
+          const flat = oneLine(raw, 180)
+          if (flat) previews.push(`   ${name}Preview(${logRel}): ${flat}`)
+        } catch { /* logs may be absent on an old or externally modified state */ }
+      }
+    } else {
+      let previewRel = record.outputRel
+      if (!previewRel && record.type === 'agent') {
+        if (record.status === 'awaiting_agent') previewRel = m.promptPath ?? 'agent-prompt.md'
+        else if (record.status === 'completed' || state.agent?.submitted) previewRel = 'agent-result.md'
+      }
+      if (previewRel) {
+        try {
+          const raw = redactText(await readRunText(runDir, previewRel, 'step preview'), secrets)
+          const flat = oneLine(raw)
+          if (flat) previews.push(`   outputPreview(${previewRel}): ${flat}`)
+        } catch { /* pending or failed-before-output steps have no preview */ }
+      }
+    }
+    lines.push(...previews)
+  }
+  if (state.error) lines.push(`failure: step=${state.error.stepId ?? 'unknown'} code=${state.error.code ?? 'UNKNOWN'} message=${oneLine(state.error.message ?? '', 240)}`)
+  lines.push('next: Full logs stay under the run directory; previews above are truncated. Use action "status" to resume a paused agent step or "retry" after a failure.')
+  const joined = lines.join('\n')
+  const bounded = truncateUtf8(joined, maxBytes, { fullAt: `${RUNS_REL}/${state.runId}/state.json` })
+  return { status: 'ok', text: bounded.text, truncated: bounded.truncated }
 }
 
 export { tailUtf8 }

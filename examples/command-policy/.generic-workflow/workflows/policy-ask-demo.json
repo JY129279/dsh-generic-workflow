@@ -1,0 +1,36 @@
+{
+  "name": "policy-ask-demo",
+  "version": 1,
+  "description": "Same local report as policy-demo, but the command step explicitly asks. DSH tool calls fail closed; the CLI can prompt.",
+  "commandPolicy": {
+    "default": "deny",
+    "rules": [
+      { "decision": "allow", "executable": "node", "argsAll": ["scripts/report.mjs"] },
+      { "decision": "deny", "executable": ["rm", "rmdir", "del", "erase", "format", "shutdown", "diskpart"], "argsAny": ["--force", "--recursive", "-rf", "-fr", "/s", "/q"] }
+    ]
+  },
+  "inputs": {
+    "topic": { "type": "string", "default": "daily report" }
+  },
+  "steps": [
+    {
+      "id": "local_report",
+      "type": "command",
+      "command": ["node", "scripts/report.mjs"],
+      "args": ["--topic", "{{inputs.topic}}", "--output", "{{runDir}}/facts.txt"],
+      "policy": "ask"
+    },
+    {
+      "id": "thinking",
+      "type": "agent",
+      "prompt": "Turn these local facts into a short report:\n\n{{steps.local_report.text}}",
+      "maxBytes": 2048
+    },
+    {
+      "id": "save",
+      "type": "write",
+      "to": "report.md",
+      "content": "{{agent}}\n"
+    }
+  ]
+}

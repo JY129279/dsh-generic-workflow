@@ -2,8 +2,10 @@
 # even after someone has run the example locally.
 **/.generic-workflow/runs/
 **/.generic-workflow/runs/**
+**/.generic-workflow/approvals/
+**/.generic-workflow/approvals/**
 test/
 bench/
-scripts/
+scripts/check.mjs
 .gitignore
 *.tgz

@@ -1,6 +1,6 @@
 {
   "name": "dsh-generic-workflow",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "A host-only DeepSeek Harness workflow runner that keeps deterministic work local and returns only bounded context to the model.",
   "license": "MIT",
   "author": "Generic Workflow contributors",
@@ -26,7 +26,9 @@
     "locale/*.json",
     "docs",
     "icon.svg",
+    "scripts/workflow-cli.mjs",
     "examples/demo.mjs",
+    "examples/command-policy",
     "examples/reading-digest/notes",
     "examples/reading-digest/scripts",
     "examples/reading-digest/.generic-workflow/workflows",
@@ -45,9 +47,12 @@
   },
   "scripts": {
     "check": "node scripts/check.mjs",
-    "test": "node --test test/engine.test.mjs test/security-and-limits.test.mjs test/package-and-tool.test.mjs",
+    "test": "node --test test/engine.test.mjs test/security-and-limits.test.mjs test/package-and-tool.test.mjs test/policy-observability.test.mjs test/cli.test.mjs",
     "demo": "node examples/demo.mjs",
     "benchmark": "node bench/benchmark.mjs"
+  },
+  "bin": {
+    "generic-workflow": "scripts/workflow-cli.mjs"
   },
   "keywords": [
     "deepseek-harness",

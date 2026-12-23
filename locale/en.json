@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Generic Workflow",
-    "description": "Run trusted workspace-defined generic workflows: collect, command, render, and write steps execute on this machine; only a bounded prompt pauses for the model, and submitting an answer resumes the remaining local steps. Run state is saved per runId. Command steps run as local code with your permissions; this is not a sandbox for untrusted recipes.",
+    "description": "Run trusted workspace recipes locally. Local collect/command/render/write steps make no model calls; exactly one bounded agent step pauses for the model, then submit resumes. Includes AI-first help and authoring guidance, read-only lint and bounded inspect, allow/ask/deny command guardrails with session-scoped exact-argv approval hashes, and provider-usage interval reporting when the host exposes it. In normal DSH tool calls, ask fails closed until approved via the CLI or an embedding; command steps are trusted local code, not a sandbox.",
     "detail": "docs/DETAIL.md"
   }
 }

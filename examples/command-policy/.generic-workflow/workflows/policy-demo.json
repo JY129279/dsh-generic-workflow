@@ -1,0 +1,36 @@
+{
+  "name": "policy-demo",
+  "version": 1,
+  "description": "A runnable command-policy example: default deny, one narrow allow rule, and stronger ask/deny rules.",
+  "commandPolicy": {
+    "default": "deny",
+    "rules": [
+      { "decision": "allow", "executable": "node", "argsAll": ["scripts/report.mjs"] },
+      { "decision": "ask", "executable": ["git", "gh", "npm"], "argsAny": ["push", "publish", "delete"] },
+      { "decision": "deny", "executable": ["rm", "rmdir", "del", "erase", "format", "shutdown", "diskpart"], "argsAny": ["--force", "--recursive", "-rf", "-fr", "/s", "/q"] }
+    ]
+  },
+  "inputs": {
+    "topic": { "type": "string", "default": "daily report" }
+  },
+  "steps": [
+    {
+      "id": "local_report",
+      "type": "command",
+      "command": ["node", "scripts/report.mjs"],
+      "args": ["--topic", "{{inputs.topic}}", "--output", "{{runDir}}/facts.txt"]
+    },
+    {
+      "id": "thinking",
+      "type": "agent",
+      "prompt": "Turn these local facts into a short report:\n\n{{steps.local_report.text}}",
+      "maxBytes": 2048
+    },
+    {
+      "id": "save",
+      "type": "write",
+      "to": "report.md",
+      "content": "{{agent}}\n"
+    }
+  ]
+}

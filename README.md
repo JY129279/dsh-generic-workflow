@@ -1,178 +1,132 @@
 # Generic Workflow（通用工作流）
 
-一个**领域无关、Host-only、零运行时依赖**的 DeepSeek Harness（DSH）通用工作流运行器。它把重复、确定性的工作留在工作区执行：收集资料、运行脚本、提取事实、渲染模板、保存文件；只有真正需要判断或创作的那一步才把**有界提示**交给模型。
+一个**领域无关、Host-only、零运行时 npm 依赖**的 DeepSeek Harness（DSH）本地工作流运行器。重复、确定性的工作留在工作区执行：收集资料、运行脚本、提取事实、渲染模板、保存文件；默认只有唯一的 `agent` 步骤需要模型判断或创作。
 
-> 当前版本 **0.1.1（MVP）**。不做客户端 UI、主题、定时器、联网服务、向量数据库、多代理编排，也不会自动调用任何付费模型。
+> 当前源码版本 **0.2.0**。仍是克制的 Host-only 运行器：默认恰好一个 agent 步骤；不做客户端 UI、主题、定时器、联网服务、向量数据库或多代理框架。[有界 subagent](docs/SUBAGENT_DESIGN.zh.md) 只有设计说明，**没有实现**。
 
 ![Generic Workflow 示意图：厚重的本地资料经确定性漏斗变成一张小提示卡，只为模型判断暂停，随后生成并保存结果](docs/preview.svg)
 
-## 使用方法（先看这里）
+## 把这段话直接发给你的 AI（AI-first 上手）
 
-### 1. 安装
+普通用户不需要先背 action、字段名或 JSON。把下面这段复制给已经安装本插件的 AI 助手：
 
-需要 DeepSeek Harness `0.3.0-rc.2` 或兼容的 `0.3.x`，以及 Node.js `>=20`。任选一种：
+```text
+我在 DeepSeek Harness 里装了 Generic Workflow（工具名 generic_workflow）。
+请先调用 {"action":"help","topic":"overview"} 和 {"action":"help","topic":"authoring"} 了解它，然后帮我配置：
+1. 先听我描述我要重复做的事情，只问我必须由我回答的业务问题（材料在哪、想要什么输出、哪些步骤绝不能做），不要让我选字段名或手写 JSON。
+2. 帮我在当前工作区的 .generic-workflow/workflows/<取个名字>.json 起草一份配方；命令只用本机已有的可信程序，不拼 shell、不联网上传我的文件。新生成的配方只要有命令，就先把该命令步骤设为 policy:"ask"。
+3. 写好后先调用 {"action":"lint","workflow":"<名字>"}，用人话告诉我：会读哪些文件、会运行什么命令、哪一步才调用模型、结果保存到哪、有没有需要我审批的命令。我确认后再 start。
+4. 如果命令处于 ask，而 DSH 工具调用里没有交互审批界面，请直接用人话告诉我“这条命令还没获批，所以不会运行”，并说明可以用随包 CLI 审批，或在我明确确认后才调整可信配方策略；你绝不能绕过、自己批准或偷偷改成 allow。
+5. 跑完用一句话告诉我结果文件在哪、下次怎么再次运行。
+```
 
-- **DSH 插件市场（上架后）**：打开「插件 → 插件市场」，搜索 **Generic Workflow** 或 `dsh-generic-workflow`，点安装。
-- **GitHub Release 预构建包（推荐，立刻可用）**：在 DSH 的「插件 → 添加插件」里填下面的地址；命令行用户执行：
+AI 的推荐工作流、最少提问模板和配方约定见 [`docs/AI_AUTHORING.md`](docs/AI_AUTHORING.md)。工具 description 与 `help` 都按“AI 是第一读者”编写；人只需确认方案、提供文件、必要时审批命令。
+
+## 安装与运行
+
+需要 DeepSeek Harness `0.3.x`（当前在 `0.3.0-rc.2` 上核对真实 API）和 Node.js `>=20`。运行时只用 Node 内置模块，`dependencies` 为空，不需要构建、API Key、数据库或额外服务。
+
+- **DSH 插件管理**：在插件页选择本地目录，或让 `plugin_manager` 的 `install_bundle` 指向本仓库目录。
+- **GitHub 源码**：`dsh plugin --profile <你的profile> add github:JY129279/dsh-generic-workflow`。
+- **已发布的预构建包**：目前公开 Release 仍是 `v0.1.1`；`0.2.0` 的源码改动包含在仓库中，本次没有执行 git push、Release 或 npm publish。安装旧稳定包可用：
 
   ```sh
   dsh plugin --profile <你的profile> add https://github.com/JY129279/dsh-generic-workflow/releases/download/v0.1.1/dsh-generic-workflow-0.1.1.tgz
   ```
 
-- **GitHub 源码**：`dsh plugin --profile <你的profile> add github:JY129279/dsh-generic-workflow`。源码运行不需要构建，也没有运行时 npm 依赖。
-- **本地开发目录**：把仓库克隆到本机后，在 DSH 插件管理里添加这个本地目录，或用 `plugin_manager` 的 `install_bundle` 指向该目录。
+安装后只注册一个模型工具 `generic_workflow`。`sessionProjections` 是**可选** usage 来源，不是加载硬依赖。
 
-安装后插件只注册一个模型工具 `generic_workflow`，不需要你在 DSH 外再启动服务、配置 API Key 或安装数据库。
+## 跑通自带示例
 
-### 2. 跑通自带示例（不用写代码）
-
-1. 在 DSH 里把 [`examples/reading-digest`](examples/reading-digest) 文件夹作为工作区打开（它是自包含的：4 篇示例笔记、分析脚本、模板和配方都在里面）。
-2. 新开一个对话，直接说：
-
-   > 请先用 generic_workflow 的 list 看看有哪些通用工作流，然后启动 digest，标题用「Calm software notes」，读者是 team leads，时间范围 this week。按它给的提示写摘要，最后提交。
-
-3. 会发生什么：`list` 只读列出配方 → `start` 在本机收集 4 篇笔记、运行 `scripts/analyze.mjs` 提取关键词/评分/摘录，然后**停在唯一的 agent 步骤**，只把有界提示和少量事实交给模型 → 模型按提示写摘要并调用 `submit` → 插件在本地用模板渲染并保存 `digest.md`，最后只回一个简短完成预览。
-4. 成品在 `examples/reading-digest/.generic-workflow/runs/<runId>/digest.md`。即使中途换会话，凭 `runId` 调 `status` 也能取回待办提示，再 `submit` 继续。
-
-也可以直接调工具，参数如下（正常使用时模型会替你填）：
-
-```jsonc
-// 1. 看有哪些配方及输入要求
-{ "action": "list" }
-
-// 2. 启动：本地步骤先跑，到 agent 步骤暂停并返回 runId + 有界提示
-{ "action": "start", "workflow": "digest",
-  "inputs": { "title": "Calm software notes", "audience": "team leads" } }
-
-// 3. 模型完成提示里的任务后提交答案；插件继续本地渲染、保存
-{ "action": "submit", "runId": "<start 返回的 runId>", "result": "## Highlights\n..." }
-```
-
-### 3. 把你自己每天重复的事写成配方
-
-在任意工作区建 `.generic-workflow/workflows/<名字>.json`，并把你自己的脚本、模板、资料放在同目录或工作区里。最小骨架：
-
-```jsonc
-{
-  "name": "my-task",
-  "version": 1,
-  "description": "一句话说明这个工作流做什么",
-  "inputs": {
-    "topic": { "type": "string", "required": true, "description": "本次主题" }
-  },
-  "steps": [
-    { "id": "collect", "type": "collect", "from": "data", "to": "collected.md", "extensions": [".md"] },
-    { "id": "extract", "type": "command", "command": ["node", "scripts/extract.mjs"],
-      "args": ["--input", "{{runDir}}/collected.md", "--output", "{{runDir}}/facts.json"] },
-    { "id": "think", "type": "agent", "promptFile": "templates/ask.md",
-      "context": ["facts.json"], "maxBytes": 3072 },
-    { "id": "save", "type": "render", "template": "templates/final.md", "to": "final.md" }
-  ]
-}
-```
-
-具体字段、模板变量和步骤类型见下方「配方格式」与完整示例 [`digest.json`](examples/reading-digest/.generic-workflow/workflows/digest.json)。核心原则只有一条：**能在本地确定性完成的，就别让模型反复读、反复想；只在真正需要判断或创作的那一步调用模型。**
-
-> ⚠️ 只运行你自己写的或可信来源的配方。`command` 步骤会以你的本机权限执行代码，插件不是防恶意配方的安全沙箱。
-
-## 它解决什么
-
-很多日常工作可以拆成两段：
-
-1. **本地可确定的部分**：找文件、读取、清洗、统计、格式化、落盘、更新记录。这些工作重复且不需要模型“再想一遍”。
-2. **需要模型的部分**：在少量事实之上做归纳、取舍、措辞或创作。
-
-Generic Workflow 用工作区里的 `.generic-workflow/workflows/<name>.json` 描述这条流水线。运行到唯一的 `agent` 步骤时，它只返回当前这一步的任务和有界上下文；模型提交答案后，运行器从落盘状态继续做后面的本地步骤，已经完成的步骤不重跑。
-
-**本地步骤零模型调用；模型只负责 `agent` 步骤里的判断或创作。** 插件本身不连接模型 API，也不启动模型；模型何时调用 `generic_workflow` 由 DSH 的正常工具循环决定。
-
-## 快速开始
-
-要求：DSH `^0.3.0-rc.2`（在 `0.3.0-rc.2` 上核对过实际 API）和 Node.js `>=20`。运行时只用 Node 内置模块，没有 `dependencies`，不需要先安装任何包。
+### 1. 离线演示与开发校验
 
 ```sh
-npm run check       # node --check 全部模块并解析 JSON / bundle 清单
-npm test            # node:test 自动测试
-npm run demo        # 示例端到端：暂停给模型 -> 模拟提交 -> 本地收尾
-npm run benchmark   # 可复现的真实字节对照，输出 JSON 和摘要
+npm run check       # node --check 全部源码/测试/脚本，并解析 JSON 与 bundle 清单
+npm test            # node:test，全部离线
+npm run demo        # reading-digest 端到端：本地步骤 -> 暂停 -> 离线脚本模拟提交 -> 本地收尾
+npm run benchmark   # 可复现的 UTF-8 字节对照，自动清理 bench/.work
 ```
 
-`npm run demo` 是**离线演示**：脚本提交的是写死的示例答案，用来代替模型回答，不会调用付费模型。真实输出以 `status: awaiting_agent` 开始，以 `status: completed` 和保存好的 `digest.md` 结束。演示会在 `examples/reading-digest/.generic-workflow/runs/` 留下缓存，该目录已被 `.gitignore` 忽略，可随时删除。
+`npm run demo` 提交的是写死的示例答案，用来代替模型回答，不调用任何付费模型。真实引擎输出以 `status: awaiting_agent` 开始，以 `status: completed` 和保存好的 `digest.md` 结束。演示会在 `examples/reading-digest/.generic-workflow/runs/` 留下缓存；它被 `.gitignore` / `.npmignore` 忽略，可删除。
 
-### 在 DSH 中作为工具使用
+### 2. 在 DSH 里
 
-把本目录作为本地 bundle 安装到 DSH profile（DSH 桌面端可在插件管理中选择本地插件目录；有 `plugin_manager` 工具时用 `install_bundle` 指向本目录）。`cordis.patch.yml` 插入一个 Host 行，注册一个模型工具 `generic_workflow`。
+把 [`examples/reading-digest`](examples/reading-digest) 作为工作区打开（自带 4 篇合成笔记、分析脚本、模板和配方），然后直接说：
 
-`examples/reading-digest` 本身就是一个可直接作为工作区打开的示例工作区；也可以把其中的 `.generic-workflow/`、`scripts/`、`notes/` 复制到自己的工作区。一次典型调用如下，参数细节由模型根据 `list` 和配方声明处理，普通用户只需描述目标：
+> 请先用 generic_workflow 的 list 看看有哪些工作流，再启动 digest，标题用「Calm software notes」，读者是 team leads。按暂停时给你的提示写摘要并提交。
 
-```jsonc
-// 1. 查看可用配方及输入声明；只读
-{ "action": "list" }
+模型会 `list` → `start`（本地收集、分析后暂停，只返回有界提示）→ 完成提示并 `submit`（本地渲染并保存 `digest.md`）。产物在 `.generic-workflow/runs/<runId>/digest.md`；换会话后可凭 `runId` 调 `status` 取回当前有界提示，再 `submit`。`status` 还会附一行紧凑的 `agentUsage`。
 
-// 2. 本地收集 + 分析，到 agent 步骤暂停；返回有界提示和 runId
-{
-  "action": "start",
-  "workflow": "digest",
-  "inputs": { "title": "Calm software notes", "audience": "team leads" }
-}
+### 3. 用 CLI 体验（尤其用于交互审批）
 
-// 3. 换会话后也可以只凭 runId 重新取得当前有界提示
-{ "action": "status", "runId": "<start 返回的 runId>" }
+仓库自带零依赖 CLI `scripts/workflow-cli.mjs`，安装包后 bin 名为 `generic-workflow`。它也支持 `list / lint / help / start / status / inspect / submit / retry`。
 
-// 4. 模型完成提示后提交答案；运行器继续剩余本地步骤
-{
-  "action": "submit",
-  "runId": "<start 返回的 runId>",
-  "result": "## Highlights\n..."
-}
+```sh
+# 只读检查与 AI 指南
+node scripts/workflow-cli.mjs help policy
+node scripts/workflow-cli.mjs lint policy-demo --workspace examples/command-policy
+node scripts/workflow-cli.mjs lint policy-ask-demo --workspace examples/command-policy
+
+# 默认拒绝、仅放行一条窄规则的示例：不需要审批
+node scripts/workflow-cli.mjs start policy-demo --workspace examples/command-policy --inputs '{"topic":"weekly ops"}'
+
+# 交互审批示例：需要审批的命令步骤会显示完整调用并问 [y]一次 / [a]本CLI会话记住 / [N]拒绝
+node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command-policy --remember --session my-cli-session
 ```
 
-配方里的 `command` 是用户信任的本地代码，`generic_workflow` 不会替你审查它。**不要安装或运行来源不可信的配方。**
+`start` 暂停后，把回答写入文件，再执行 `generic-workflow submit <runId> --workspace <工作区> --file answer.md`；`inspect <runId>` 查看每步状态、耗时、退出码与有界预览。`--session ID` 必须由调用者显式提供，才能让**明确的同一 CLI 会话**在多次进程调用间复用已有人工批准的哈希；不传时每次 CLI 进程都是新会话，不继承。
+
+`examples/command-policy` 是自包含的示例工作区：`policy-demo.json` 用 `commandPolicy.default:"deny"` 加一条仅匹配 `node ... scripts/report.mjs` 的 allow 规则；`policy-ask-demo.json` 给同一条命令显式加 `policy:"ask"`，用 CLI 可以看到审批提示。两个配方都只运行本地的 [`scripts/report.mjs`](examples/command-policy/scripts/report.mjs)，不联网。
 
 ## 工具：`generic_workflow`
 
-只注册这一个模型工具，用 `action` 区分五个动作。工具描述明确说明何时该用（已有可复用配方、大部分工作应留在本地）、何时不该用（一次性任务、绕过专用文件/Shell 工具、不可信第三方配方），以及命令步骤拥有本机权限、不是安全沙箱。
+只注册一个工具，`action` 有八个。前五个与 0.1.x 语义兼容；新增的三个和 help 都是只读、不执行配方、不创建 run。
 
 | `action` | 必填参数 | 行为 |
 |---|---|---|
-| `list` | 无 | 只读列出 `.generic-workflow/workflows/*.json` 的名称、说明和输入声明（类型、必填/可选、默认值、是否 secret）。 |
-| `start` | `workflow` | 校验配方和输入，创建新 run，执行本地步骤直到 `agent` 暂停、失败或完成。`inputs` 可省略可选/有默认值的输入。 |
-| `status` | `runId` | 读取落盘状态；若仍在 `awaiting_agent`，重新返回**当前那一步**的有界提示；已完成/失败时返回简短状态。 |
-| `submit` | `runId`, `result` | 仅接受停在 agent 步骤的 run。`result` 必须是非空字符串（UTF-8 不超过 1 MiB）。保存答案后继续后面的本地步骤。对已完成 run 重复提交是幂等的，会忽略新答案并说明。 |
-| `retry` | `runId` | 只对失败的 run 生效：只重置并重跑失败的步骤，之前完成的本地步骤和已提交的 agent 答案保留。 |
+| `help` | 无 | AI 第一读者的短说明。`topic` 可选 `overview`（默认）、`quickstart`、`authoring`、`policy`、`usage`；不需要 agent session，只受 `maxBytes` 约束。 |
+| `list` | 无 | 只读列出工作区配方与输入声明（类型、必填/可选、默认值、secret）。 |
+| `lint` | `workflow` | 只读静态校验：JSON、字段、类型、唯一 agent、模板/`promptFile` 是否存在与大小、context 是否由前面声明为产物（否则 warning）、命令策略静态提醒。错误定位到具体字段，不执行命令、不建 run。 |
+| `inspect` | `runId` | 只读有界执行轨迹：每步状态、起止时间、耗时（命令为实测 `durationMs`，其他步骤由起止时间推导；运行中显示 `elapsedMs`）、attempts、命令 exitCode/stdoutBytes/stderrBytes/policy、错误码/消息和脱敏后的输出/日志预览；整体受 `maxBytes` 截断并指向完整本地文件。 |
+| `start` | `workflow` | 校验输入，创建新 run，执行本地步骤直到 agent 暂停、失败或完成。`inputs` 可省略可选/有默认值的输入。 |
+| `status` | `runId` | 读取落盘状态；`awaiting_agent` 时重发当前那一步的有界提示，已完成/失败时给短状态；末尾始终尽量保留紧凑 `agentUsage` 行（正文截断也不丢 footer）。 |
+| `submit` | `runId`, `result` | 仅接受停在 agent 的 run。保存答案，取 usage 区间差值，继续后续本地步骤。已完成的重复提交幂等，忽略新答案并说明。 |
+| `retry` | `runId` | 只重置并重跑失败的步骤；已完成本地步骤和已提交的 agent 答案保留。 |
 
-共同参数 `maxBytes`：单次工具结果文本的 UTF-8 字节上限，默认 `4096`，范围 `256..65536`。它约束的是**模型看到的工具结果文本**，不限制本地文件大小。`agent` 步骤自己的 `maxBytes` 同样生效，实际采用两者中更严格的上限。
+额外参数：
 
-每次结果以短状态、`runId`、`next` 行动提示、必要的工作区相对路径和有界片段组成；不会回灌命令原始日志或完整大文件。超出上限时用 UTF-8 安全截断（不会切坏多字节字符），结果一定带 `truncated` 说明和完整文本的本地路径。失败时同理，给出错误码、失败步骤、日志路径和有界预览。
+- `maxBytes`：单次工具结果文本 UTF-8 上限，默认 `4096`，范围 `256..65536`；agent 步骤自己的 `maxBytes` 同样生效，取更严格值。超限用 UTF-8 安全截断，带 `truncated` 标记与全文路径。
+- `rememberApproved`（`start`/`submit`/`retry`，默认 `false`）：**仅在本次命令已经由交互回调明确批准之后**，才尝试为该 DSH 会话记住精确调用哈希；它绝不会自行批准。工具调用本身不提供交互审批回调，所以第一次遇到 `ask` 会安全失败并提示用 CLI/嵌入回调；人工批准后再次调用时可复用同会话记忆。
+- `topic`：仅用于 `help`，默认 `overview`。
 
-正常结果示例（节选）：
-
-```text
-status: awaiting_agent
-runId: 20261222174755-e7fb07c4
-next: Complete the prompt below, then call generic_workflow with action "submit", this runId, and result.
----
-<渲染后的任务提示 + 必要的小上下文；超限时有明确的 truncated 标记和全文路径>
-```
+工具结果是短状态、下一步、必要的工作区相对路径和有界片段；不会回灌原始长日志。失败时给错误码、失败步骤、日志路径和有界预览。
 
 ## 配方格式
 
-配方是 `.generic-workflow/workflows/<name>.json`。`name` 匹配 `[a-z0-9][a-z0-9_-]{0,63}`，必须与文件名一致；`version` 目前只能是 `1`。未声明的字段会被拒绝，避免拼写错误被静默忽略。完整可运行样例见 [`examples/reading-digest/.generic-workflow/workflows/digest.json`](examples/reading-digest/.generic-workflow/workflows/digest.json)。
+配方是 `.generic-workflow/workflows/<name>.json`。`name` 匹配 `[a-z0-9][a-z0-9_-]{0,63}` 且与文件名一致；`version` 只能是 `1`；未知字段会被拒绝。完整样例：[`digest.json`](examples/reading-digest/.generic-workflow/workflows/digest.json)、[`policy-demo.json`](examples/command-policy/.generic-workflow/workflows/policy-demo.json)。
 
 ```json
 {
   "name": "digest",
   "version": 1,
   "description": "可选说明，会出现在 list 中",
+  "commandPolicy": {
+    "default": "deny",
+    "rules": [
+      { "decision": "allow", "executable": "node", "argsAll": ["scripts/extract.mjs"] },
+      { "decision": "ask", "executable": ["git", "npm"], "argsAny": ["push", "publish"] },
+      { "decision": "deny", "executable": ["rm", "del"], "argsAny": ["-rf", "--force", "/s"] }
+    ]
+  },
   "inputs": {
     "title": { "type": "string", "required": true, "description": "标题" },
     "period": { "type": "string", "default": "this week" },
-    "max_items": { "type": "integer", "default": 3 },
     "access_token": { "type": "string", "secret": true }
   },
   "steps": [
     { "id": "collect", "type": "collect", "from": "notes", "to": "collected.md", "extensions": [".md"] },
-    { "id": "extract", "type": "command", "command": ["node", "scripts/extract.mjs"], "args": ["--input", "{{runDir}}/collected.md", "--output", "{{runDir}}/facts.json"] },
+    { "id": "extract", "type": "command", "command": ["node", "scripts/extract.mjs"],
+      "args": ["--input", "{{runDir}}/collected.md", "--output", "{{runDir}}/facts.json"] },
     { "id": "compose", "type": "agent", "promptFile": "templates/compose.md", "context": ["facts.json"], "maxBytes": 3072 },
     { "id": "render", "type": "render", "template": "templates/final.md", "to": "final.md" }
   ]
@@ -181,39 +135,68 @@ next: Complete the prompt below, then call generic_workflow with action "submit"
 
 ### 输入声明
 
-- `type`：`string`（缺省）、`number`、`integer`、`boolean`。`required` 缺省 `false`；`default` 必须符合类型；`required: true` 与 `default` 同时出现视为配方错误。
-- 缺省且没有 `default` 的可选输入会从解析结果中省略；模板引用不存在的变量会显式报错，不会渲染成空字符串。
-- 未声明的输入、类型不符、缺少必填输入均在创建 run 之前拒绝。
-- `secret: true` 的值会在日志、模型可见文本和提示中替换为 `[REDACTED]`（另见“安全与边界”）。
+- `type`：`string`（缺省）、`number`、`integer`、`boolean`；`required` 缺省 `false`；`default` 必须符合类型，不能与 `required:true` 同时出现。
+- 缺省且无 `default` 的可选输入会省略；模板引用不存在的变量显式报错。未声明输入、类型不符、缺必填项都在建 run 前拒绝。
+- `secret:true` 的值会在日志、模型可见文本和提示中替换为 `[REDACTED]`；见安全边界。
 
 ### 步骤类型
 
-配方必须有且只有一个 `agent` 步骤（MVP 范围）；最多 64 步。步骤 `id` 匹配 `[A-Za-z_][A-Za-z0-9_-]{0,63}` 且不能重复。
+默认必须有且只有一个 `agent` 步骤，最多 64 步。步骤 `id` 匹配 `[A-Za-z_][A-Za-z0-9_-]{0,63}` 且不重复。
 
 | `type` | 字段 | 作用 |
 |---|---|---|
-| `collect` | `from`, `to`, `extensions?`, `recursive?`（默认 `true`）, `maxFiles?`（默认 500，最大 10000）, `maxFileBytes?`（默认 8 MiB） | 收集工作区内普通文本文件，按相对路径排序，写成带 `===== FILE: <相对路径> =====` 分节的文本文件到运行目录。只收集普通文件，跳过符号链接；不能从 `.generic-workflow` 内部收集；从工作区根收集时也会跳过 `.generic-workflow`。没有匹配文件会明确失败。 |
-| `command` | `command`（非空字符串数组，第一项是可执行文件，其后是固定参数）, `args?`（可含模板变量的字符串数组）, `cwd?`（相对工作区，默认 `.`）, `timeoutMs?`（默认 30000，范围 100..300000） | 不经过 shell，直接 `spawn` 可执行文件和参数。stdout/stderr 分别捕获（每流最多 4 MiB，超限会终止并失败）。两者原始字节数与行数计入指标；脱敏后的完整日志保存在运行目录 `logs/`。非零退出码、超时、启动失败、被取消都使该步骤和 run 进入 `failed`，不会静默继续。 |
-| `render` | `template`（相对**配方所在目录**的模板路径）, `to`（相对运行目录） | 将模板中的变量替换为本地数据，生成文件到运行目录。模板最大 1 MiB。 |
-| `write` | `to`, `content`（字符串模板） | 将模板化内容写成运行目录中的文件，适合清单、状态记录、固定格式附加信息。 |
-| `agent` | `prompt` 或 `promptFile`（二选一）, `context?`（运行目录内文件路径数组）, `maxBytes?`（默认 4096，范围 256..65536） | 渲染提示，附加指定的少量上下文，脱敏后保存为 `agent-prompt.md`，把提示交给模型并暂停。`promptFile` 相对配方目录；每个上下文文件最大 8 MiB，且不能指向 `state.json`、日志等内部文件。 |
+| `collect` | `from`, `to`, `extensions?`, `recursive?`（默认 true）, `maxFiles?`（默认 500，最大 10000）, `maxFileBytes?`（默认 8 MiB） | 收集工作区内普通文本文件，按相对路径排序写成带 `===== FILE: … =====` 分节的文件。跳过符号链接；不收集 `.generic-workflow` 内部；无匹配文件报错。 |
+| `command` | `command`（非空数组：可执行文件 + 固定参数）, `args?`（可模板化的字符串数组）, `cwd?`（默认 `.`）, `timeoutMs?`（默认 30000，100..300000）, `policy?`（`allow`/`ask`/`deny`，缺省继承配方） | `spawn(..., {shell:false})` 直接执行，不拼 shell。stdout/stderr 原始字节与行数计入指标；每流最多 4 MiB，超限终止并失败；脱敏日志落盘 `logs/`。非零退出、超时、启动失败、取消、策略拒绝/未批准都进入可恢复的 `failed`。 |
+| `render` | `template`（相对**配方目录**）, `to`（相对运行目录） | 替换模板变量并保存到运行目录；模板最大 1 MiB。 |
+| `write` | `to`, `content`（字符串模板） | 写模板化内容到运行目录。 |
+| `agent` | `prompt` 或 `promptFile` 二选一, `context?`（运行目录文件数组）, `maxBytes?`（默认 4096，256..65536） | 渲染提示、附加少量上下文、脱敏保存为 `agent-prompt.md`，返回有界提示并暂停。每个 context 文件最大 8 MiB；不能指向状态/日志等内部文件。 |
 
-`command` 示例中的 `node` 用运行 DSH 的进程 `PATH` 解析；示例脚本是纯 ESM、只用 Node 内置模块。`cwd` 必须是工作区内真实存在的目录。子进程继承当前环境变量，并额外得到 `GENERIC_WORKFLOW_RUN_ID`、`GENERIC_WORKFLOW_NAME`、`GENERIC_WORKFLOW_RUN_DIR`、`GENERIC_WORKFLOW_WORKSPACE`。配方快照会保存到运行目录；恢复时读取工作区当前的脚本和模板，因此不要在暂停期间改动同一配方的脚本语义。
+子进程继承环境变量并额外得到 `GENERIC_WORKFLOW_RUN_ID`、`GENERIC_WORKFLOW_NAME`、`GENERIC_WORKFLOW_RUN_DIR`、`GENERIC_WORKFLOW_WORKSPACE`。规范化配方 JSON 会快照到运行目录；恢复时模板和脚本取自工作区当前文件。
 
 ### 模板变量
 
-模板只识别 `{{ dotted.name }}` 形式。值是字符串、数字或布尔值时按字符串替换；不支持任意表达式或代码执行。未知或尚未可用的变量会报错。
+只识别 `{{ dotted.name }}`，不做表达式求值。未知或尚未可用变量报错。
 
 | 变量 | 值 |
 |---|---|
-| `{{inputs.<name>}}` | 解析后的输入值。 |
-| `{{agent}}` | 已提交的 agent 答案（在 `submit` 之后的本地步骤可用）。 |
-| `{{steps.<id>.text}}` | 已完成步骤的文本：`collect`/`render`/`write` 是生成文件内容；`command` 等价于 stdout；`agent` 是已提交答案。 |
-| `{{steps.<id>.stdout}}`, `{{steps.<id>.stderr}}`, `{{steps.<id>.exitCode}}` | 仅 `command` 步骤；stdout/stderr 是脱敏后保存的日志文本。 |
-| `{{artifacts.<id>}}` | `collect`/`render`/`write` 步骤生成物相对运行目录的路径。 |
-| `{{runDir}}`, `{{workspace}}`, `{{runId}}`, `{{workflow}}` | 当前运行的绝对目录、规范化的工作区绝对目录、runId、配方名。便于脚本参数使用 `{{runDir}}/facts.json`。 |
+| `{{inputs.<name>}}` | 解析后的输入。 |
+| `{{agent}}` | 已提交的 agent 答案（`submit` 之后的本地步骤可用）。 |
+| `{{steps.<id>.text}}` | `collect`/`render`/`write` 的生成物文本；`command` 的 stdout；`agent` 的已提交答案。 |
+| `{{steps.<id>.stdout}}`, `{{steps.<id>.stderr}}`, `{{steps.<id>.exitCode}}` | 仅 `command`；stdout/stderr 是脱敏后的日志。 |
+| `{{artifacts.<id>}}` | `collect`/`render`/`write` 产物相对运行目录的路径。 |
+| `{{runDir}}`, `{{workspace}}`, `{{runId}}`, `{{workflow}}` | 运行目录绝对路径、规范化工作区绝对路径、runId、配方名。 |
 
-如果模板需要字面量 `{{`，目前请通过输入或脚本处理；最小实现不提供转义语法。
+需要字面量 `{{` 时目前通过输入或脚本处理。
+
+## 命令安全护栏：`commandPolicy` 与 `policy`
+
+0.2.0 新增可选护栏；**缺失时默认仍是 `allow`，0.1.x 配方无需修改**。
+
+```json
+{
+  "commandPolicy": {
+    "default": "deny",
+    "rules": [
+      { "decision": "allow", "executable": "node", "argsAll": ["scripts/report.mjs"] },
+      { "decision": "ask", "executable": ["git", "gh", "npm"], "argsAny": ["push", "publish", "delete"] },
+      { "decision": "deny", "executable": ["rm", "rmdir", "del", "format"], "argsAny": ["-rf", "--force", "/s", "/q"] }
+    ]
+  },
+  "steps": [
+    { "id": "report", "type": "command", "command": ["node", "scripts/report.mjs"], "policy": "ask" }
+  ]
+}
+```
+
+- `commandPolicy.default`：`allow | ask | deny`，缺省 `allow`。`steps[].policy`：可选，仅 `command` 步骤。
+- `rules` 最多 64 条，每条必须有 `decision` 和至少一个匹配器：`executable`（字符串或非空字符串数组）、`argsAll`、`argsAny`（字符串或非空字符串数组）。
+- **简单规则，不是正则，也不是沙箱**：`executable` 只按可执行文件名（basename，大小写不敏感，Windows 的 `.exe/.cmd/.bat/.com` 归一化）比较，`"*"` 匹配任意可执行文件；`argsAll`/`argsAny` 对**每个已渲染 argv 参数**做大小写不敏感的**字面子串**匹配。`argsAll` 每个模式都须命中某个参数；`argsAny` 至少一个模式命中。
+- **优先级**：匹配到的规则和显式 `steps[].policy` 都会覆盖配方默认值；在这些显式信号之间取最强：**`deny > ask > allow`**。因此一条 `allow` 规则可以在默认 `deny` 下开白名单，但**不会**压过任何匹配到的 `ask/deny` 规则或更严格的步骤策略；规则声明顺序不影响安全性。没有匹配规则、无步骤策略时才用 `default`。
+- `deny`：run 失败，`COMMAND_DENIED`，不 spawn；错误提示指出匹配的规则/步骤策略。
+- `ask`：有交互审批回调时，显示脱敏后的命令与原因，`y` 一次 / `a` 本 CLI 会话始终 / `N` 拒绝；拒绝得到 `COMMAND_APPROVAL_REJECTED`，不 spawn。回调抛错得到 `COMMAND_APPROVAL_UNAVAILABLE`。**没有回调时得到 `COMMAND_APPROVAL_REQUIRED`，明确失败且绝不 spawn。**
+- **当前普通 DSH 工具调用没有交互审批 UI**，所以 `generic_workflow` 内遇到未获批准的 `ask` 会 fail closed。应使用随包 CLI（提供 readline 交互），或在评估过完整命令后由用户显式修改可信配方策略；不要让 AI 自己绕过或批准。
+- **会话内 `rememberApproved`**：人工批准后，若 `rememberApproved:true`（或 CLI 选 `a`/返回 `'always'`），只为该会话保存**精确调用的 SHA-256 指纹**：cwd + 可执行字符串 + 完整渲染后的 argv（含固定脚本名）。相同会话、相同 cwd/可执行/argv 才复用；换参数、换 cwd、换会话都需要重新批准。若没有稳定 `sessionId`，需要记忆时 `APPROVAL_MEMORY_UNAVAILABLE` 且不 spawn。保存失败则 `APPROVAL_MEMORY_FAILED` 且不 spawn。
+- **只保存哈希**：`.generic-workflow/approvals/<sha256(sessionId)>.json` 里只有 `version/updatedAt` 与 `approved[<fingerprint>] = { approvedAt }`，**不保存命令、可执行文件名、参数或任何明文 secret**。memory 文件在 `.generic-workflow` 内，受路径/符号链接包含校验；建议不提交（已 ignore）。
 
 ## 状态、并发与恢复
 
@@ -221,120 +204,113 @@ next: Complete the prompt below, then call generic_workflow with action "submit"
 
 ```text
 .generic-workflow/runs/<runId>/
-  state.json          # 输入、游标 pc、状态、步骤指标、错误、usage
-  workflow.json       # 启动时的规范化配方快照（防配方 JSON 中途变化）
-  lock.json           # 仅在推进/状态调用期间存在，用 wx 原子创建
-  collected.md        # 示例步骤产物
-  notes.json          # 本地脚本写入的中间产物
-  agent-prompt.md     # 脱敏后的完整当前提示；截断结果会指向它
-  agent-result.md     # 模型提交的答案
-  digest.md           # 示例最终本地渲染结果
-  logs/analyze.stdout.log
-  logs/analyze.stderr.log
+  state.json          # 输入、pc、状态、步骤指标、错误、usage（含 agent usage）
+  workflow.json       # 启动时的规范化配方快照
+  lock.json           # 仅调用期间存在，wx 原子创建
+  collected.md · notes.json · logs/ · agent-prompt.md · agent-result.md · digest.md ...
 ```
 
-`state.json` 使用 `schemaVersion: 1`，状态为 `running`、`awaiting_agent`、`completed` 或 `failed`。`pc` 是下一个要执行的步骤下标；每个步骤还记录 `status`、`attempts`、时间、错误和指标。入口每次写入状态都是临时文件加原子重命名。
+`state.json` 使用 `schemaVersion: 1`；状态 `running / awaiting_agent / completed / failed`。`pc` 是下一个步骤下标，每步有 status、attempts、起止时间、错误与指标。状态写入是临时文件 + 原子重命名。独立会话的审批记忆位于 `.generic-workflow/approvals/`，不属于某个 run。
 
-同一 run 的 `start`/`submit`/`status`/`retry` 推进使用独占锁：`fs.open(lock.json, 'wx')` 以原子方式创建锁文件，跨进程也只有一个持有者。竞争失败得到 `RUN_BUSY`，不会重复执行步骤或覆盖答案。调用结束（含失败）在 `finally` 中释放锁。
+同一 run 的 `start/submit/status/retry` 用 `fs.open(lock.json,'wx')` 原子独占锁，跨进程也只有一个推进者；竞争失败 `RUN_BUSY`；`finally` 释放。
 
-**失败恢复**
+- 命令失败或策略拒绝：run `failed`，记录步骤/码/退出码或原因/日志；修正后 `retry` 只重跑失败步骤。
+- submit 后后续命令失败：答案保留，`agent.submitted:true`；retry 继续后续步骤，不再次询问模型。
+- 强杀进程：不自动抢锁。确认没有 DSH 进程在跑该 run 后，手动删该 run 的 `lock.json`，再 `status`/`retry`；若状态仍 `running` 会转为可重试的 `failed / INTERRUPTED`。
+- **旧 state 兼容**：0.2.0 读取 0.1.x 的 state 时容忍缺失的 `agent.usage`、`usage.agent`、`usage.budget` 以及缺失 `commandPolicy` 的旧快照；`status` 显示 `unavailable (not measured)`，`retry` 仍可继续。新 run 才预置新字段。
 
-- 命令失败：run 标为 `failed`，记录失败步骤、错误码、退出码/超时原因、日志路径；之前成功步骤保持 `completed`。修正原因后调用 `retry`，只重跑失败步骤。
-- `submit` 后发现后续本地命令失败：agent 答案仍在 `agent-result.md`，`agent.submitted` 保持 `true`；`retry` 直接继续失败的后续步骤，不会再次暂停询问模型。
-- 进程被强杀：故意不自动抢占遗留的 `lock.json`，避免误删另一个正持有锁的新进程。先确认没有 DSH 进程在跑该 run，再手动删除该 run 的 `lock.json`，然后调用 `status` 或 `retry`。若落盘状态还是 `running`，运行器会把它转成可重试的 `failed` / `INTERRUPTED`，不会把半成品当成功。
-- 非法的 `runId`、带 `..` 的路径、指向工作区外的链接、试图覆盖 `state.json` 等内部文件的配方都会得到明确错误，不创建越界生成物。
+## 用量：本地字节证据 vs 供应商 agent usage
 
-## 用量记录与 `maxBytes`
+### 1. 可逐字节核对的本地证据
 
-`state.json` 的 `usage` 每次调用都会记录真实返回给模型的文本字节数：
+`state.json` 的 `usage.calls` / `modelVisibleBytes` 记录每次 `generic_workflow` 返回给模型的文本 UTF-8 字节数，与返回值逐字节核对；它不是 token 账单，也不含系统提示、用户请求、模型自己生成的工具参数/答案或供应商工具信封。`local.bytesIn/linesIn/bytesOut/linesOut` 记录运行器可观测的本地处理量：collect 原始文件、render/write 模板、command 捕获 stdout/stderr 与生成物。命令内部文件 IO 不混入。`help/lint/inspect` 是只读诊断，不写入某个 run 的 calls。
+
+### 2. agent 步骤的 provider usage（0.2.0）
+
+安装了 `@deepseek-ai/dsh-token-meter@0.3.0-rc.2` 的源码显示，它向 `ctx.sessionProjections` 注册 unit key `tokenUsage`，状态为：
 
 ```json
-{
-  "usage": {
-    "modelVisibleBytes": 3670,
-    "calls": [
-      { "at": "2026-12-22T17:50:54.000Z", "action": "start", "bytes": 2384, "truncated": false },
-      { "at": "2026-12-22T17:50:54.000Z", "action": "submit", "bytes": 1266, "truncated": false }
-    ],
-    "local": { "bytesIn": 153779, "linesIn": 2170, "bytesOut": 166024, "linesOut": 2656 }
-  }
-}
+{ "totals": { "uncachedInputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0, "cacheWriteTokens": 0 }, "last": null }
 ```
 
-- `calls[].bytes` / `modelVisibleBytes`：`generic_workflow` 某次调用输出的模型可见文本的 UTF-8 字节数，与实际返回值逐字节核对；不是 token 账单，也不含系统提示、用户请求、模型自己生成的工具参数/答案或供应商工具信封。
-- `local.bytesIn` / `linesIn`：运行器实测的本地原始处理量——`collect` 读入的源文件字节/行、`render`/`write` 读入的模板字节/行，以及 `command` 捕获的原始 stdout+stderr 字节/行之和。
-- `local.bytesOut` / `linesOut`：`collect`/`render`/`write` 写出的生成物字节/行。命令的内部文件 IO 无法通用观测，因此不混入这个数（其可观测输出已在 stdout/stderr 指标中）。
-- 字符数可以用文本 `.length` 得到；粗略 token 估算只能写作“约 bytes/4，仅为估算，不是账单”。本项目没有内置 tokenizer，也不声称账单级节省。
+`totals` 是**整个 DSH 会话**的累计 provider-reported buckets。本插件通过 `sessionProjections.stateOf(session,'tokenUsage').totals` 读取；`sessionProjections` 通过可选 `ctx.get` 获取，缺失时如实降级。
 
-每个步骤还有自己的 `metrics`，例如 `collect` 的 `files/bytesIn/linesIn/bytesOut/linesOut`、`command` 的 `exitCode/durationMs/stdoutBytes/stderrBytes/...`、`agent` 的 `promptBytes/promptLines`。
+- `start` 在 agent 暂停落盘前取 **baseline**，写入 `state.agent.usage.baseline`，状态 `measuring`。
+- `submit` 接受答案时再读一次 totals，存各 bucket 的非负差值到 `state.agent.usage.interval`，汇总 `totalTokens = uncachedInput + output + cacheRead + cacheWrite`，状态 `measured`；`state.usage.agent = { reported, totalTokens }`。
+- `status` 末尾显示紧凑行，例如：
+
+  ```text
+  agentUsage: reported total=46 uncachedInput=30 output=10 cacheRead=5 cacheWrite=1 source=dsh:tokenUsage attribution=session-delta
+  ```
+
+  baseline 阶段显示 `measuring`；未测量的旧 state 显示 `unavailable (not measured)`；宿主缺失、字段无效、totals 回退、读取抛错或 submit 时缺少 reader 都显示可读的 `unavailable (原因)`，不报错、不猜 token。
+- **口径限制**：这是 **start 暂停时到 submit 接受时的会话累计差值**。同一 DSH 会话在该区间内的其他模型调用、重试或并行任务可能被包含；它不是单步精确归属，也不是供应商账单或财务依据。`source=dsh:tokenUsage` 表示读的是该投影；真实 DSH 服务读取已按安装源码核对，自动测试使用同形状的 fake projection 覆盖读取、差值和降级，本任务没有调用实时付费模型来实测 provider 数值。
+- `state.usage.budget = { limitTokens:null, enforced:false }`、`state.agent.usage.budget=null` 仅为未来预算预留；**本版不拦截、不估算预算**。`state.usage.local` 等旧字段保留，`modelVisibleBytes` 与 provider token 不混算。
 
 ## 实测节省对照
 
-以下数字来自本机真实执行 `npm run benchmark`（2026-12-23，Windows `win32`，Node.js `v26.15.0`，DSH `0.3.0-rc.2`；离线，不调用任何模型）。完整口径、分项、推导与复现方法见 [`docs/BENCHMARK.md`](docs/BENCHMARK.md)。
+以下数字由本机真实执行 `npm run benchmark` 得出（2026-12-23，Windows `win32`，Node.js `v26.15.0`；离线，不调用任何模型；本仓库 0.2.0 当前工具描述/schema）。完整分项与口径见 [`docs/BENCHMARK.md`](docs/BENCHMARK.md)。
 
-同一份示例配方、同一分析脚本；大样本是脚本生成并实际落盘的 240 个确定性合成笔记（共 153,442 字节）。
+同一份 `reading-digest` 配方与脚本；大样本是脚本实际生成并落盘的 240 个确定性合成笔记（153,442 字节原文）。注意工具 description 更长（AI-first + help/lint/inspect 指引），所以固定 schema 载荷从 0.1.x 的约 2.4 KB 增至 **3,076 字节**，小语料的固定开销更明显，必须诚实展示。
 
 | 输入规模 | 朴素全塞基线（UTF-8 字节） | 插件真实工具结果 `start + submit` | 加一次工具 schema 固定载荷 | 仅工具结果降幅 | 含 schema 一次降幅 |
 |---|---:|---:|---:|---:|---:|
-| 自带 4 篇笔记（2,031 字节原始资料） | 8,389 | 3,587 | 6,006 | 57.24% | 28.41% |
-| 240 篇合成笔记（153,442 字节原始资料） | 322,515 | 3,670 | 6,089 | 98.86% | 98.11% |
+| 自带 4 篇笔记（2,031 字节原始资料） | 8,389 | 3,587 | 6,663 | 57.24% | 20.57% |
+| 240 篇合成笔记（153,442 字节原始资料） | 322,515 | 3,670 | 6,746 | 98.86% | 97.91% |
 
-怎么诚实理解这些数字：
+怎么诚实理解：
 
-- 主基线包含“原始资料 + 配方/模板说明 + 本地中间结果”，其间的 `collected.md` 又把原始资料带格式地保存了一遍，所以基线有意包含了这种重复。若只算“原文 + 说明 + 小事实文件 + 一行 stdout”，大样本仍为 157,638 字节，对比 6,089 是约 26.1 倍；小样本为 6,163 字节，对比 6,089 仅约 1.03 倍，几乎不省。
-- 插件实际需要的固定工具定义载荷（紧凑 JSON 的 `name/description/parameters`）实测是 2,419 字节。小输入下，固定开销很显眼；按“三个模型请求的简单工具循环中，schema 和上一次结果会被再次读入”的保守模型估算，小样本累计 13,175 字节，反而高于 8,389 的一次性基线。大样本的同一模型估算是 13,316 字节，低于 322,515。
-- 因此本插件不是“任何任务都省 token”。它的优势来自**原始处理量远大于固定提示和 schema 开销**，并且确实只需要模型回答一个短的有界问题。大样本的 98% 是基于上述口径的字节对照，不是供应商账单，也不是对任意真实业务的保证。
+- 主基线包含“原始资料 + 配方/模板说明 2,410 + 本地中间结果”；`collected.md` 又带格式重复了原文，所以基线有意计入这种重复。若只算“原文 + 说明 + 小 facts + 一行 stdout”，大样本基线为 **157,643** 字节，对比插件 + 一次 schema 的 **6,746** 是约 **23.37 倍**，降幅约 **95.72%**；小样本为 **6,168** 字节，对比 **6,663** 反而**更贵约 8.0%**——小任务下固定 schema/提示开销可能完全抵消收益。
+- 按“三个模型请求的简单工具循环，schema 与上一次结果被重读”的保守模型估算，小样本累计 **15,146** 字节高于 8,389；大样本 **15,287** 低于 322,515。这不是供应商账单。
+- 模型可见字节实测：`start` 2,331 / `submit` 1,256（小），2,389 / 1,281（大）；两例提示与预览均未截断。粗略 `ceil(bytes/4)` 仅作量级草估：小样本工具结果约 897、基线约 2,098；大样本约 918、基线约 80,629。**不是 tokenizer 实测，更不是费用。**
+- 结论：优势来自“重复执行 + 原始材料远大于模型所需小上下文”；不是任何任务都省，更不是把费用保证降低 98%。
 
 ## 安全与边界
 
-**信任模型。** 配方是你或你信任的人编写的本地代码。`command` 可以运行任意可执行文件及其子进程，拥有启动 DSH 的用户的权限，可以访问网络、环境变量以及工作区外的文件。Generic Workflow 不提供操作系统沙箱、权限隔离或恶意代码防护，也不声称能防恶意配方。请只在可信配方上使用；不要把它当作不可信代码执行器。
+**信任模型不变。** `commandPolicy` 是防误操作的 recipe guardrail，不是安全沙箱、权限系统或恶意代码防护。命令及其子进程仍以启动 DSH 用户的权限运行，可访问网络、环境变量和工作区外文件。只运行用户信任的配方；AI 生成的命令建议从 `ask` 起步，但不能把它宣传成强隔离。
 
-**引擎管理的路径。** 所有 `to`、`template`、`from`、`cwd`、`context` 必须是合法的相对路径：拒绝绝对路径、盘符/UNC、`..`、NUL、冒号数据流段、尾随点/空格等。除了字符串层面的包含检查，还在写入前和读取时用 `realpath` 校验真实目标位于工作区/运行目录内，避免符号链接把引擎管理的读写带出去；`collect` 不跟随符号链接，`.generic-workflow` 内部状态与日志不允许被收集或作为上下文。命令自身主动写工作区外文件属于可信代码的行为，无法由路径校验阻止。
+**引擎路径约束。** 引擎管理的 `to/template/from/cwd/context` 拒绝绝对路径、盘符/UNC、`..`、NUL、冒号段、尾随点/空格；读写前用 `realpath` 确保真实目标在工作区/运行目录内，防符号链接带出；`collect` 跳过链接且不收集 `.generic-workflow`。approvals 记忆同样走包含检查。可信命令自身主动写外部文件无法由这些约束阻止。
 
-**秘密。** 把输入标为 `secret: true` 后，引擎会把该值从命令日志、失败预览、agent 提示和模型可见输出中替换掉；同时对常见凭证形状（如 `sk-...`、GitHub/AWS 风格令牌、Bearer 头、`token=/password=` 赋值、私钥块、URL 内嵌密码）做模式脱敏。它仍是尽力而为的文本脱敏，不能识别任意编码、分片或业务自定义格式的秘密。请记住：
+**秘密。** `secret:true` 输入值与常见凭证形状在命令日志、失败/检查预览、agent 提示和模型可见输出中脱敏；审批记忆只存哈希，CLI/回调看到的是脱敏命令显示。仍需注意：`state.json` 为跨会话恢复会明文保存解析后的输入（包括 secret 输入），最终用户产物不自动改写；脱敏是尽力而为，不识别任意编码/分片。保护 `.generic-workflow/runs` 与 `.generic-workflow/approvals`，不要提交缓存，不要把真实凭据放进配方/提示/产物。
 
-- `state.json` 为支持跨会话恢复需要保存解析后的输入，**secret 输入在工作区本地状态中是明文**；请保护 `.generic-workflow/runs/`，不要提交运行缓存。
-- 最终产物（如 `digest.md`）是用户有意生成的结果，不自动改写或脱敏；配方不要把秘密输出到最终产物里。
-- 尽量通过环境变量或本地脚本读取真实凭据，不要将其放进模型提示；`secret` 声明是额外一层保护，不是秘密管理器的替代品。
-
-**资源上限。** 收集最多 64 MiB 原始输入、单文件默认 8 MiB；命令 stdout/stderr 每流超过 4 MiB 会终止并失败（不会静默截断成成功）；模板最大 1 MiB；agent 上下文文件每个最大 8 MiB；模型结果最大 1 MiB。它们是防误用上限，不是无限吞吐承诺。二进制材料不在 MVP 支持范围，`collect` 按 UTF-8 文本读取。
+**资源上限。** collect 最多 64 MiB 原始输入，单文件默认 8 MiB；命令 stdout/stderr 每流超过 4 MiB 会终止并失败；模板最大 1 MiB；每个 agent 上下文最大 8 MiB；答案最大 1 MiB。二进制不是 collect 的支持范围。
 
 ## 验证与开发
 
-`npm test` 用 `node:test` 运行，不访问网络、不需要额外安装。覆盖：完整本地步骤 + 暂停/换调用恢复/提交、已完成步骤不重跑、输入校验、路径与符号链接越界、UTF-8 截断和原文保留、失败状态与只重试失败步骤、并发 `RUN_BUSY`、中断状态恢复、秘密脱敏、bundle 清单/图标/详情文档、注册后的工具结果与错误格式。
+`npm test` 使用 `node:test`，不访问网络、无需安装依赖。当前 0.2.0 套件覆盖：原有完整本地流程/暂停提交/恢复/并发/路径越界/截断/脱敏，以及新增策略优先级与校验、approval 哈希与跨会话隔离、CLI 交互审批/会话、真实形状 tokenUsage 读取/差值/降级、旧 state 兼容、help/lint/inspect（含失败定位与截断）。本机最终通过与命令输出见交付总结。
 
-核心代码结构：
+核心文件：
 
 | 文件 | 作用 |
 |---|---|
-| `index.js` | Host 入口：`export const inject = ['tools', 'workingDirectory']`，`apply(ctx)` 只注册一个工具。 |
-| `src/tool.js` | `generic_workflow` 的原始 `ToolDefinition`（名称、描述、JSON Schema、`output.render`、动作分发与错误文本）。不导入任何 DSH 内部包。 |
-| `src/engine.js` | 状态机、步骤执行、锁、原子落盘、恢复、格式化有界结果、usage。 |
-| `src/workflow.js` | 配方/输入的严格校验与默认值解析。 |
-| `src/paths.js` | 相对路径和 `realpath` 包含检查。 |
-| `src/text.js` | UTF-8 字节计数、安全截断、脱敏。 |
-| `examples/reading-digest/` | 通用示例工作区：配方、两篇模板、4 篇合成笔记、纯本地分析脚本。 |
-| `examples/demo.mjs` | 离线端到端演示。 |
-| `bench/benchmark.mjs` | 可复现基准，自动清理 `bench/.work`。 |
+| `index.js` | Host 入口：`inject = ['tools','workingDirectory']`，`apply(ctx)` 注册一个工具；usage 投影可选，不阻断加载。 |
+| `src/tool.js` | 原始 `ToolDefinition`、AI-first description、8 actions、help 文本、可选 DSH usage 读取与有界错误结果；不导入 DSH 内部包。 |
+| `src/engine.js` | 状态机、策略/审批调用、步骤执行、usage 快照、锁、落盘、恢复、lint、inspect。 |
+| `src/policy.js` | 简单规则求值、精确调用指纹、会话审批哈希读写（不存明文 argv）。 |
+| `src/workflow.js` | 配方/输入/`commandPolicy` 严格校验与默认值。 |
+| `src/paths.js` / `src/text.js` | 路径包含检查、UTF-8 截断、脱敏。 |
+| `scripts/workflow-cli.mjs` | 共享引擎的零依赖 CLI：help/list/lint/start/status/inspect/submit/retry，交互审批。 |
+| `examples/reading-digest/` | 保留的通用示例工作区。 |
+| `examples/command-policy/` | 自包含的策略示例（default-deny + allow 规则、显式 ask 版本、本地 report 脚本）。 |
+| `examples/demo.mjs`、`bench/benchmark.mjs` | 离线端到端演示、可复现字节对照。 |
+| `docs/AI_AUTHORING.md` | 让 AI 帮人配置/运行的工作方法（含可复制提示）。 |
+| `docs/SUBAGENT_DESIGN.zh.md` | 有界 subagent 的**仅设计**，不实现。 |
 
-为其他 DSH 用户二次开发时，可保持引擎纯函数式调用（`startRun`/`submitRun`/`getRunStatus`/`retryRun` 都只依赖传入的工作区和参数，不依赖会话内内存），增加新的步骤类型主要修改 `src/workflow.js` 的校验和 `src/engine.js` 的执行/变量读取。
+## 已知局限（0.2.0）
 
-## 已知局限（0.1.1）
-
-- 一个配方恰好一个 `agent` 步骤；不支持模型在中间动态增减分支或循环。
-- 不提供 UI、审批面板、可视化编辑、定时触发、队列调度、远程执行、多代理协作或网络服务。
-- 命令非零退出、超时或输出超限后整个 run 停在失败；需要用户/模型显式 `retry`，不会自动重试或补偿事务。本地步骤应是幂等或可重入的。
-- 恢复时模板和脚本取自工作区当前文件；只快照了规范化配方 JSON，不冻结脚本/模板版本。
-- 锁不自动过期；强杀后的手动解锁步骤见上。没有 Windows Job Object 等进程树终止保证，超时会向直接子进程发送 kill。
-- “防越界”针对运行器管理的路径和生成物；不限制可信命令自身行为，不提供沙箱。
-- 基准只测字节和少量草稿估算，没有真实模型调用量、缓存命中或账单统计；schema 载荷是紧凑 JSON 字节，不是供应商真实序列化或 tokenizer 结果。
+- 默认恰好一个 `agent` 步骤；P2 有界 subagent 只有设计说明，没有运行时、命令、工具或预算拦截。无 UI、审批面板、自动模型调用、网络服务、调度或多代理。
+- command policy 是简单 basename/argv 字面子串规则，可被可信脚本内部行为绕过；它只守 recipe 直接调用。参数子串 allow/deny 可能误报，不解析 `bash -c`、PowerShell、cmd 或脚本内容；不做 shell 语法分析。
+- 普通 DSH 工具无交互审批 UI；`ask` 只能通过 CLI 或给 `startRun/submitRun/retryRun` 注入 `approve` 回调完成，否则 fail closed。`rememberApproved` 不是安全凭据；同会话同 argv 自动复用，若用户希望每次确认，请不要选择 `always`/`--remember`。默认 CLI 每次新会话；显式 `--session` 才跨进程复用。
+- DSH usage 读取使用 `sessionProjections.stateOf(session,'tokenUsage')`（与本任务指定一致；安装的 0.3.0-rc.2 源码将其标为 deprecated 但仍有实现）。它是会话累计差值，可能含同会话其他调用，不精确归属单步；Host 无投影或字段缺失时只显示 unavailable。未来 DSH 若移除旧 `stateOf`，需要改为持有投影 handle 或上游公开读取接口；本版没有伪造 token。
+- 本地步骤失败不自动重试/补偿；锁不自动过期；只快照配方 JSON，不冻结脚本/模板；没有 Windows Job Object 进程树终止保证。
+- 未做实时付费模型 provider usage 端到端实测、真实费用对照或 UI 渲染验收；benchmark 只测字节和离线脚本替身。
 
 ## 发布状态
 
-- **源码**：公开托管在 <https://github.com/JY129279/dsh-generic-workflow>，MIT。
-- **预构建包**：附在 GitHub Release `v0.1.1`，上面「使用方法」的地址可直接喂给 DSH 插件管理器。当前没有发布到 npm registry，但这不影响通过 Release 包安装。
-- **插件市场**：目录来源是 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)。收录由该仓库的 PR 审核与合并决定；合并后才会出现在 `dshmarket`（DSH 内置插件市场）的搜索与推荐里。本仓库的 PR 进度可在 GitHub 的 Pull requests 中查看；上架前也可以先用 Release 地址安装。
-- **兼容范围**：在 DSH `0.3.0-rc.2` 上按真实 API 核对并通过端到端安装验证。其他版本未声明兼容。
+- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。当前工作副本是 0.2.0 优化改动；是否/何时推送、打 tag、发 Release 或 npm 包由维护者后续决定，本次未执行。
+- **公开预构建包**：现有 Release 仍为 `v0.1.1`；不要把 0.2.0 的文档当已发布制品。`npm pack --dry-run --json` 可在本地核对 0.2.0 包清单（应含 `scripts/workflow-cli.mjs` 与 `examples/command-policy`，不含任何 `runs/`、`approvals/`、临时目录或测试）。
+- **插件市场**：现有目录来源为 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)，需 PR 审核与合并后才会在 `dshmarket` 展示。0.2.0 新功能需在发布新版本后另行同步索引/目录信息（本任务未做任何外部发布）。
+- **兼容性**：`engines.dsh: "^0.3.0-rc.2"`，在已安装 DSH `0.3.0-rc.2` 上核对 `tokenUsage` 投影源码与旧工具注册 API；其他 0.3.x 版本未逐一实测。
 
 ## License
 

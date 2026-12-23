@@ -1,6 +1,8 @@
 node_modules/
 .generic-workflow/runs/
 **/.generic-workflow/runs/
+.generic-workflow/approvals/
+**/.generic-workflow/approvals/
 test/.tmp/
 bench/.work/
 *.tgz

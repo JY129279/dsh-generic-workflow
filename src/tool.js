@@ -1,20 +1,58 @@
-/** The single model-facing tool: one stable name, five explicit actions. */
+/** The single model-facing tool: workflows, read-only guidance and diagnostics. */
 import { FlowError } from './errors.js'
 import {
-  getRunStatus, listWorkflows, normalizeMaxBytes, prepareWorkspace, retryRun,
+  getRunStatus, inspectRunTrace, lintWorkflow, listWorkflows, normalizeMaxBytes, prepareWorkspace, retryRun,
   startRun, submitRun,
 } from './engine.js'
 import { redactText, truncateUtf8 } from './text.js'
 
-const ACTIONS = ['list', 'start', 'submit', 'status', 'retry']
-const FIELDS = new Set(['action', 'workflow', 'inputs', 'runId', 'result', 'maxBytes'])
+const ACTIONS = ['list', 'start', 'submit', 'status', 'retry', 'inspect', 'lint', 'help']
+const FIELDS = new Set(['action', 'workflow', 'inputs', 'runId', 'result', 'maxBytes', 'rememberApproved', 'topic'])
+const TOPICS = ['overview', 'quickstart', 'authoring', 'policy', 'usage']
+
+const HELP = {
+  overview: [
+    'Generic Workflow runs trusted multi-step recipes saved in THIS workspace at .generic-workflow/workflows/<name>.json.',
+    'Local steps (collect, command, render, write) run on this machine without calling a model. Exactly one agent step pauses and returns a bounded prompt; your (the AI assistant\'s) job is to complete that prompt and submit the answer, after which local steps resume.',
+    'Typical loop: help -> list -> start -> while awaiting_agent do the prompt carefully -> submit -> tell the user the saved output path.',
+    'Use it for repeatable local pipelines. Do NOT wrap one-off questions or ordinary shell commands in a recipe. command steps run trusted local code with the user\'s permissions; this is guardrails, not a sandbox. Read topic=policy before approving commands.',
+  ].join('\n'),
+  quickstart: [
+    '1. list (no other args) shows recipes and inputs.',
+    '2. Pick a recipe that matches the user\'s goal; ask only for required inputs you cannot infer.',
+    '3. start with {workflow, inputs}. If status=awaiting_agent, read the prompt and do that work; never invent a runId or claim success early.',
+    '4. submit with {runId, result}. The tool resumes local steps and returns a short receipt or bounded preview.',
+    '5. Tell the user where the output file is and how to run it again in one sentence.',
+    'Example: {"action":"start","workflow":"digest","inputs":{"title":"Weekly notes","audience":"team"}}',
+  ].join('\n'),
+  authoring: [
+    'To help a non-technical user configure a new workflow: ask only necessary business questions, then author the JSON for them.',
+    'Recipe skeleton: {"name":"my-task","version":1,"description":"...","inputs":{"topic":{"type":"string","required":true}},"steps":[{"id":"think","type":"agent","prompt":"Do the task for {{inputs.topic}}","maxBytes":2048},{"id":"save","type":"write","to":"result.md","content":"{{agent}}"}]}',
+    'Allowed local types: collect(from,to,extensions?), command(command[],args?,cwd?,timeoutMs?,policy?), render(template,to), write(to,content). Always exactly one agent(prompt|promptFile,context?,maxBytes?).',
+    'Write the recipe to .generic-workflow/workflows/<name>.json, then call {"action":"lint","workflow":"<name>"} and explain the plan in plain language before start.',
+    'New AI-generated recipes that contain commands should start with policy "ask" on those command steps (or commandPolicy.default "ask"). In a normal DSH tool call there is no interactive approval prompt, so ask fails closed with no process spawned. Explain this to the user in plain language and suggest the bundled CLI, or only after the user explicitly confirms the exact trusted commands adjust the recipe policy; never bypass approval yourself.',
+  ].join('\n'),
+  policy: [
+    'command steps never use a shell. Optional recipe commandPolicy: {"default":"allow|ask|deny","rules":[{"decision":"deny|ask|allow","executable":"rm","argsAll":["--force"],"argsAny":["-rf"]}]}. Missing commandPolicy and missing step policy mean allow (backward compatible).',
+    'Patterns are simple literals, not regex: executable matches the basename (case-insensitive, "*" = any), argsAll/argsAny match individual argv tokens by case-insensitive substring. Matching rules and an explicit step policy override the recipe default; among them the strongest wins: deny > ask > allow. An allow rule can whitelist against a default deny, but never overrides a matching ask/deny rule or stricter step policy.',
+    'A deny stops the run with COMMAND_DENIED. ask requires an interactive approval callback; if none exists it fails closed with COMMAND_APPROVAL_REQUIRED and nothing is spawned. Never try to bypass ask: show the user the exact command and reason. In normal DSH tool calls there is no interactive approval UI.',
+    'rememberApproved:true only remembers an approval AFTER a human approves that exact invocation; it never self-approves. Only a SHA-256 fingerprint of cwd + executable + rendered argv is stored under .generic-workflow/approvals for that session, never command text or arguments. A different session does not inherit it. Use the bundled CLI for interactive approvals or explicitly adjust the trusted recipe policy.',
+  ].join('\n'),
+  usage: [
+    'status appends one compact agentUsage line, even when the body must be truncated. DSH provider-reported uncachedInput/output/cacheRead/cacheWrite totals are snapshotted at the start pause and again at submit; their delta is stored in state.agent.usage.interval and summarized in state.usage.agent. Other model calls in the same DSH session during that interval may be included; this is a best-effort session interval, not exact per-step billing.',
+    'If the host does not expose usage, the field degrades to unavailable and the workflow still runs. Local-step work makes no model calls. Budget fields are reserved metadata only; this version does not block on a token budget.',
+    'inspect {runId} shows bounded per-step timing, exit code and previews. lint {workflow} is read-only and catches recipe problems before start.',
+  ].join('\n'),
+}
+export const GENERIC_WORKFLOW_HELP = HELP
 
 const TOOL_DESCRIPTION = [
-  'Run a trusted, reusable workflow from this workspace\'s .generic-workflow/workflows.',
-  'Use it when a repeatable task is already defined as a recipe and most work (collecting files, running scripts, formatting output) should stay local; start runs the recipe until it pauses at its single agent step, submit sends the model\'s answer and resumes the remaining local steps, status reissues the bounded prompt for an existing runId, retry re-runs only a failed step, and list shows available recipes and inputs.',
-  'Do not use it for one-off tasks, to bypass dedicated file/shell tools, or for untrusted third-party recipes: command steps execute as local code with your permissions and Generic Workflow is not a security sandbox.',
-  'Each result is bounded by maxBytes and returns only status, next action, necessary workspace-relative paths, and a bounded prompt or output preview.',
-  'Actions: list (no other required field); start (workflow, optional inputs); submit (runId, result); status (runId); retry (runId). For submit, result is the non-empty text answering the prompt from start or status.',
+  'Run a trusted, reusable multi-step workflow from this workspace\'s .generic-workflow/workflows, or inspect/validate one.',
+  'START HERE when unsure: action "help" (optional topic: overview, quickstart, authoring, policy, usage) returns short AI-facing guidance. Then list shows recipes and inputs.',
+  'Use it when a repeatable task is already defined as a recipe and local work (collecting files, scripts, templates, formatting, saving) should stay on this machine; only the single agent step uses your judgment. Do not use it for one-off tasks, as a wrapper for ordinary shell commands, or for untrusted third-party recipes: command steps execute local code with the user\'s permissions and are not a security sandbox.',
+  'Actions: list (read-only); help (read-only guidance); start (workflow, optional inputs); submit (runId, result); status (runId, includes agent usage when reported); retry (runId, only failed step); inspect (runId, bounded trace/timings/previews); lint (workflow, static validation, executes nothing).',
+  'When a new user asks to automate a repeated task, use help topic=authoring: ask only necessary business questions, draft .generic-workflow/workflows/<name>.json for them, lint it, explain the plan, then start. Command policy "ask" fails closed without an interactive approval channel; never bypass it.',
+  'Each result is bounded by maxBytes and returns only status, next action, necessary workspace-relative paths, and a bounded prompt/preview.',
 ].join(' ')
 
 export const GENERIC_WORKFLOW_TOOL_PARAMETERS = {
@@ -23,11 +61,11 @@ export const GENERIC_WORKFLOW_TOOL_PARAMETERS = {
     action: {
       type: 'string',
       enum: ACTIONS,
-      description: 'list recipes; start a new run; submit an answer to a paused agent step; status an existing run; or retry only the failed step of a failed run.',
+      description: 'Read-only: help, list, lint, inspect. Run: start, submit, retry, status.',
     },
     workflow: {
       type: 'string',
-      description: 'Recipe name from .generic-workflow/workflows/<name>.json. Required for start.',
+      description: 'Recipe name from .generic-workflow/workflows/<name>.json. Required for start and lint.',
     },
     inputs: {
       type: 'object',
@@ -36,11 +74,22 @@ export const GENERIC_WORKFLOW_TOOL_PARAMETERS = {
     },
     runId: {
       type: 'string',
-      description: 'Run identifier returned by start. Required for submit, status, and retry; runs are resumable from any session using the same workspace.',
+      description: 'Run identifier returned by start. Required for submit, status, retry and inspect; runs are resumable from any session using the same workspace.',
     },
     result: {
       type: 'string',
-      description: 'Non-empty answer to the paused agent prompt. Required for submit. Only the agent step uses model judgment; local steps make no model calls.',
+      description: 'Non-empty answer to the paused agent prompt. Required for submit.',
+    },
+    rememberApproved: {
+      type: 'boolean',
+      default: false,
+      description: 'Only for start/submit/retry: if an interactive approval callback approves this exact command, remember it for this DSH session. Does not approve anything by itself.',
+    },
+    topic: {
+      type: 'string',
+      enum: TOPICS,
+      default: 'overview',
+      description: 'Help topic for action=help.',
     },
     maxBytes: {
       type: 'integer',
@@ -70,31 +119,49 @@ function validateArgs(args) {
     throw new FlowError('INVALID_ARGS', `action must be one of ${ACTIONS.join(', ')}`)
   }
   const normalized = value.maxBytes === undefined ? undefined : normalizeMaxBytes(value.maxBytes)
-  if (value.workflow !== undefined && typeof value.workflow !== 'string') throw new FlowError('INVALID_ARGS', 'workflow must be a string')
-  if (value.runId !== undefined && typeof value.runId !== 'string') throw new FlowError('INVALID_ARGS', 'runId must be a string')
-  if (value.result !== undefined && typeof value.result !== 'string') throw new FlowError('INVALID_ARGS', 'result must be a string')
+  for (const field of ['workflow', 'runId', 'result', 'topic']) {
+    if (value[field] !== undefined && typeof value[field] !== 'string') throw new FlowError('INVALID_ARGS', `${field} must be a string`)
+  }
+  if (value.rememberApproved !== undefined && typeof value.rememberApproved !== 'boolean') throw new FlowError('INVALID_ARGS', 'rememberApproved must be a boolean')
   if (value.inputs !== undefined && (typeof value.inputs !== 'object' || value.inputs === null || Array.isArray(value.inputs))) {
     throw new FlowError('INVALID_ARGS', 'inputs must be an object')
   }
-  if (value.action === 'start' && typeof value.workflow !== 'string') throw new FlowError('INVALID_ARGS', 'start requires workflow')
-  if ((value.action === 'submit' || value.action === 'status' || value.action === 'retry') && typeof value.runId !== 'string') {
+  if ((value.action === 'start' || value.action === 'lint') && typeof value.workflow !== 'string') throw new FlowError('INVALID_ARGS', `${value.action} requires workflow`)
+  if (['submit', 'status', 'retry', 'inspect'].includes(value.action) && typeof value.runId !== 'string') {
     throw new FlowError('INVALID_ARGS', `${value.action} requires runId`)
   }
   if (value.action === 'submit' && typeof value.result !== 'string') throw new FlowError('INVALID_ARGS', 'submit requires result')
+  if (value.action === 'help' && value.topic !== undefined && !TOPICS.includes(value.topic)) throw new FlowError('INVALID_ARGS', `topic must be one of ${TOPICS.join(', ')}`)
   return normalized === undefined ? value : { ...value, maxBytes: normalized }
 }
 
 function errorResult(error, maxBytes) {
   const code = error instanceof FlowError ? error.code : (typeof error?.code === 'string' ? error.code : 'INTERNAL_ERROR')
   const message = redactText(error instanceof Error ? error.message : String(error)).replace(/[\r\n]+/g, ' ').trim()
-  const full = `status: error\ncode: ${code}\nmessage: ${message}\nnext: Correct the call or workspace setup, then call generic_workflow again.`
+  const next = code === 'RUN_BUSY'
+    ? 'Wait for the current call on this run to finish, then retry the same action.'
+    : code === 'INVALID_ARGS'
+      ? 'Check the required fields and allowed values in the message, then call generic_workflow again.'
+      : 'Correct the call or workspace setup described above, then call generic_workflow again.'
+  const full = `status: error\ncode: ${code}\nmessage: ${message}\nnext: ${next}`
   return { text: truncateUtf8(full, maxBytes).text, code }
 }
 
-/**
- * Build a plain ToolDefinition matching DSH 0.3.0-rc.2. No DSH package is
- * imported at runtime; `ctx.tools.register` consumes this object directly.
- */
+/** Read only the provider-reported cumulative buckets DSH already projected for this session. */
+function readDshUsage(ctx, session) {
+  try {
+    // sessionProjections is an optional accelerator: when the owning service
+    // is absent or a composition does not inject it, usage degrades honestly.
+    const registry = typeof ctx?.get === 'function' ? ctx.get('sessionProjections') : ctx?.sessionProjections
+    if (!registry || typeof registry.stateOf !== 'function' || !session) return null
+    const state = registry.stateOf(session, 'tokenUsage')
+    return state?.totals ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Build a plain ToolDefinition matching DSH 0.3.x. No DSH package is imported at runtime. */
 export function createGenericWorkflowTool(ctx) {
   return {
     name: 'generic_workflow',
@@ -117,22 +184,30 @@ export function createGenericWorkflowTool(ctx) {
       try {
         const input = validateArgs(args)
         if (input.maxBytes !== undefined) maxBytes = input.maxBytes
+        if (input.action === 'help') {
+          const text = HELP[input.topic ?? 'overview']
+          return { text: truncateUtf8(text, maxBytes).text }
+        }
         if (!exec?.agent?.session || typeof ctx?.workingDirectory?.get !== 'function') {
           throw new FlowError('WORKSPACE_UNAVAILABLE', 'generic_workflow needs an owning agent session with a working directory')
         }
-        const workspace = await prepareWorkspace(ctx.workingDirectory.get(exec.agent.session))
-        let result
-        if (input.action === 'list') {
-          result = await listWorkflows({ workspace, maxBytes })
-        } else if (input.action === 'start') {
-          result = await startRun({ workspace, workflow: input.workflow, inputs: input.inputs, maxBytes, signal: exec.signal })
-        } else if (input.action === 'submit') {
-          result = await submitRun({ workspace, runId: input.runId, result: input.result, maxBytes, signal: exec.signal })
-        } else if (input.action === 'status') {
-          result = await getRunStatus({ workspace, runId: input.runId, maxBytes, signal: exec.signal })
-        } else {
-          result = await retryRun({ workspace, runId: input.runId, maxBytes, signal: exec.signal })
+        const session = exec.agent.session
+        const workspace = await prepareWorkspace(ctx.workingDirectory.get(session))
+        const sessionId = session.id ?? session.header?.id ?? null
+        const runtime = {
+          sessionId,
+          rememberApproved: input.rememberApproved === true,
+          usageSource: 'dsh:tokenUsage',
+          readUsage: () => readDshUsage(ctx, session),
         }
+        let result
+        if (input.action === 'list') result = await listWorkflows({ workspace, maxBytes })
+        else if (input.action === 'lint') result = await lintWorkflow({ workspace, workflow: input.workflow, maxBytes })
+        else if (input.action === 'inspect') result = await inspectRunTrace({ workspace, runId: input.runId, maxBytes })
+        else if (input.action === 'start') result = await startRun({ workspace, workflow: input.workflow, inputs: input.inputs, maxBytes, signal: exec.signal, ...runtime })
+        else if (input.action === 'submit') result = await submitRun({ workspace, runId: input.runId, result: input.result, maxBytes, signal: exec.signal, ...runtime })
+        else if (input.action === 'status') result = await getRunStatus({ workspace, runId: input.runId, maxBytes, signal: exec.signal })
+        else result = await retryRun({ workspace, runId: input.runId, maxBytes, signal: exec.signal, ...runtime })
         return { text: result.text }
       } catch (error) {
         return { text: errorResult(error, maxBytes).text }

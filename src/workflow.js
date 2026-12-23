@@ -156,7 +156,7 @@ function validateStep(raw, index) {
       return { id, type, to: validateOutputPath(raw.to, `steps.${id}.to`), content: raw.content }
     }
     case 'command': {
-      allowedKeys(raw, ['id', 'type', 'command', 'args', 'cwd', 'timeoutMs'], `steps[${index}]`)
+      allowedKeys(raw, ['id', 'type', 'command', 'args', 'cwd', 'timeoutMs', 'policy'], `steps[${index}]`)
       const id = validateStepBase(raw, index, new Set())
       if (!Array.isArray(raw.command) || raw.command.length === 0 || raw.command.some((part) => typeof part !== 'string' || part.length === 0)) {
         throw invalid(`steps.${id}.command must be a non-empty string array`)
@@ -165,7 +165,12 @@ function validateStep(raw, index) {
       if (!Array.isArray(args) || args.some((part) => typeof part !== 'string')) throw invalid(`steps.${id}.args must be a string array`)
       const cwd = raw.cwd === undefined ? '.' : validateRelative(raw.cwd, `steps.${id}.cwd`, { allowCurrent: true })
       const timeoutMs = optionalPositiveInt(raw.timeoutMs, `steps.${id}.timeoutMs`, DEFAULT_TIMEOUT_MS, { min: 100, max: MAX_TIMEOUT_MS })
-      return { id, type, command: [...raw.command], args: [...args], cwd, timeoutMs }
+      let policy
+      if (raw.policy !== undefined) {
+        if (!['allow', 'ask', 'deny'].includes(raw.policy)) throw invalid(`steps.${id}.policy must be "allow", "ask" or "deny"`)
+        policy = raw.policy
+      }
+      return { id, type, command: [...raw.command], args: [...args], ...(policy !== undefined ? { policy } : {}), cwd, timeoutMs }
     }
     case 'agent': {
       allowedKeys(raw, ['id', 'type', 'prompt', 'promptFile', 'context', 'maxBytes'], `steps[${index}]`)
@@ -196,7 +201,7 @@ function validateStep(raw, index) {
  * fields are errors so recipe typos fail before any command runs.
  */
 export function normalizeWorkflow(raw, { expectedName } = {}) {
-  allowedKeys(raw, ['name', 'version', 'description', 'inputs', 'steps'], 'workflow')
+  allowedKeys(raw, ['name', 'version', 'description', 'inputs', 'commandPolicy', 'steps'], 'workflow')
   if (typeof raw.name !== 'string' || !WORKFLOW_NAME.test(raw.name)) throw invalid(`workflow name must match ${WORKFLOW_NAME}`)
   if (expectedName !== undefined && raw.name !== expectedName) {
     throw invalid(`workflow name "${raw.name}" does not match file name "${expectedName}"`)
@@ -223,8 +228,43 @@ export function normalizeWorkflow(raw, { expectedName } = {}) {
     version: 1,
     ...(raw.description !== undefined ? { description: raw.description } : {}),
     inputs: validateInputsDefinition(raw.inputs),
+    commandPolicy: validateCommandPolicy(raw.commandPolicy),
     steps,
   }
+}
+
+/** Optional command guardrails. Missing config means the historical `allow` default. */
+export function validateCommandPolicy(raw) {
+  if (raw === undefined) return { default: 'allow', rules: [] }
+  if (!isRecord(raw)) throw invalid('commandPolicy must be an object')
+  allowedKeys(raw, ['default', 'rules'], 'commandPolicy')
+  const decision = raw.default ?? 'allow'
+  if (!['allow', 'ask', 'deny'].includes(decision)) throw invalid('commandPolicy.default must be "allow", "ask" or "deny"')
+  if (raw.rules === undefined) return { default: decision, rules: [] }
+  if (!Array.isArray(raw.rules)) throw invalid('commandPolicy.rules must be an array')
+  if (raw.rules.length > 64) throw invalid('commandPolicy.rules may contain at most 64 rules')
+  const rules = raw.rules.map((rule, index) => {
+    const label = `commandPolicy.rules[${index}]`
+    if (!isRecord(rule)) throw invalid(`${label} must be an object`)
+    allowedKeys(rule, ['decision', 'executable', 'argsAll', 'argsAny'], label)
+    if (!['allow', 'ask', 'deny'].includes(rule.decision)) throw invalid(`${label}.decision must be "allow", "ask" or "deny"`)
+    const normalizeStrings = (value, field) => {
+      const list = typeof value === 'string' ? [value] : value
+      if (!Array.isArray(list) || list.length === 0 || list.some((item) => typeof item !== 'string' || item.length === 0)) {
+        throw invalid(`${label}.${field} must be a non-empty string or a non-empty string array`)
+      }
+      return [...list]
+    }
+    const normalized = { decision: rule.decision }
+    if (rule.executable !== undefined) normalized.executable = normalizeStrings(rule.executable, 'executable')
+    if (rule.argsAll !== undefined) normalized.argsAll = normalizeStrings(rule.argsAll, 'argsAll')
+    if (rule.argsAny !== undefined) normalized.argsAny = normalizeStrings(rule.argsAny, 'argsAny')
+    if (!normalized.executable && !normalized.argsAll && !normalized.argsAny) {
+      throw invalid(`${label} needs at least one matcher: executable, argsAll or argsAny`)
+    }
+    return normalized
+  })
+  return { default: decision, rules }
 }
 
 /** Resolve declared inputs, applying defaults and rejecting undeclared keys. */

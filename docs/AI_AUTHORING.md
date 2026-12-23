@@ -1,0 +1,42 @@
+# 让 AI 帮你用：AI-first 上手指南
+
+Generic Workflow 的第一读者是 AI 助手。用户只需要说清楚“我反复在做什么”，不必背 action、字段名或写 JSON。
+
+## 直接复制给 AI 的一段话
+
+```text
+我在 DeepSeek Harness 里装了 Generic Workflow（generic_workflow）。
+请先调用 {"action":"help","topic":"overview"} 和 {"action":"help","topic":"authoring"} 了解它，然后帮我配置：
+1. 先听我描述我要重复做的事情，只问我必须由我回答的业务问题（材料在哪、想要什么输出、哪些步骤绝不能做），不要让我选字段名或手写 JSON。
+2. 帮我在当前工作区的 .generic-workflow/workflows/<取个名字>.json 起草一份配方；命令只用本机已有的可信程序，不拼 shell、不联网上传我的文件。
+3. 写好后先调用 {"action":"lint","workflow":"<名字>"}，用人话告诉我：会读哪些文件、会运行什么命令、哪一步才调用模型、结果保存到哪。我确认后再 start。
+4. 如果有命令需要我审批，把完整命令和原因告诉我，绝不能绕过或自己批准。
+5. 跑完用一句话告诉我结果文件在哪、下次怎么再次运行。
+```
+<p></p>
+
+## AI 应该先做什么
+
+1. `{"action":"help"}`：较短的使用说明；`topic` 可选 `overview / quickstart / authoring / policy / usage`。
+2. `{"action":"list"}`：只看当前工作区里已有哪些配方、各需要什么输入；空的时候可以直接告诉用户“还没有配方，我可以帮你建一个”。
+3. `{"action":"lint","workflow":"name"}`：只读静态检查，不执行命令、不创建 run。错误会指到 `steps.xxx.field`。
+4. `{"action":"start",...}` → 若 `awaiting_agent`，认真完成提示并 `{"action":"submit",...}`。不要伪造 runId，不要在未拿到完成回执前声称已完成。
+5. `{"action":"inspect","runId":"..."}`（排查某次运行）、`{"action":"status","runId":"..."}`（继续暂停的步骤并查看 agentUsage）。
+
+## 给 AI 的配方约定
+
+- 示例骨架见 README 的「配方格式」，最小可用配方也见 `help topic=authoring`。
+- 只有 `agent` 步骤让模型判断/创作；收集、统计、模板渲染、写文件等尽量用本地步骤，省 token。
+- `command` 的 `command` 是 argv 数组，不经过 shell。重定向、管道、`&&` 请改写为脚本，而不是塞给 shell。
+- `context` 只放当前 agent 真正需要的小文件；大日志/大表格先用本地脚本压成 facts。
+- 新配方若由 AI 自动生成并包含命令，优先显式 `policy:"ask"` 或配方 `commandPolicy.default:"ask"`，由用户确认。注意：当前 DSH 工具调用没有交互审批界面，`ask` 在工具中会安全失败；此时应让用户用 `scripts/workflow-cli.mjs` 或明确调整可信配方策略，而不是绕过。
+- 结果保存到运行目录 `.generic-workflow/runs/<runId>/`；需要稳定入口时用最后的 `write` 回执指向成品或用 `command` 调用自己的脚本复制到工作区输出目录。
+- 不要把密钥写进配方、模板或输出；声明 `secret:true` 的输入会在日志/提示里打码。仍应只运行用户信任的配方。
+
+## 人类实际看到什么
+
+用户不需要记住 `generic_workflow` 的八个 action。只需像聊天一样说：
+
+> 我每天都要把一堆本地笔记整理成一页摘要，帮我做成一个工作流，以后我说“跑日报”就执行。
+
+AI 负责查 `help/list`、问最少的问题、写配方、`lint`、解释、运行和交付。人只负责提供文件、确认方案、审批命令。
