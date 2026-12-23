@@ -30,6 +30,8 @@ Generic Workflow 的第一读者是 AI 助手。用户只需要说清楚“我�
 - `command` 的 `command` 是 argv 数组，不经过 shell。重定向、管道、`&&` 请改写为脚本，而不是塞给 shell。
 - `context` 只放当前 agent 真正需要的小文件；大日志/大表格先用本地脚本压成 facts。
 - 新配方若由 AI 自动生成并包含命令，优先显式 `policy:"ask"` 或配方 `commandPolicy.default:"ask"`，由用户确认。注意：当前 DSH 工具调用没有交互审批界面，`ask` 在工具中会安全失败；此时应让用户用 `scripts/workflow-cli.mjs` 或明确调整可信配方策略，而不是绕过。
+- 0.3.0 的可选有界 subagent **默认关闭**。只有用户明确需要“独立子任务只给主流程一份短结论”时才设计 `subagent` 步骤：配方必须显式写 `subagents:{maxCount:1..4,maxConcurrency:1..2}`，步骤要有 `task`、`context` 和 DSH 支持的 `outputSchema`（不要写 `maxLength` 等不支持的约束），结果上限用 `maxBytes`。先请用户在 **Plugins → Generic Workflow 设置页**启用“有界 subagent”并保存，再 `lint`/`start`。MVP 串行、maxCount 含重试；普通 DSH 工具能用真实 native spawn，独立 CLI 没有回调会明确失败。不要让 AI 自己改 profile 或谎称子代理已运行。
+- 命令默认策略、危险规则、usage 观测/预算提醒、subagent 开关与上限都在同一设置页；预算只是提醒不拦截。版本/更新区只对 DSH 原生 registry 安装提供 Apply，本地链接/Release tgz 安装仅检查并解释原因。
 - 结果保存到运行目录 `.generic-workflow/runs/<runId>/`；需要稳定入口时用最后的 `write` 回执指向成品或用 `command` 调用自己的脚本复制到工作区输出目录。
 - 不要把密钥写进配方、模板或输出；声明 `secret:true` 的输入会在日志/提示里打码。仍应只运行用户信任的配方。
 

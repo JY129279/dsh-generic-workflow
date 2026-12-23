@@ -1,7 +1,7 @@
 {
   "name": "dsh-generic-workflow",
-  "version": "0.2.0",
-  "description": "A host-only DeepSeek Harness workflow runner that keeps deterministic work local and returns only bounded context to the model.",
+  "version": "0.3.0",
+  "description": "A DeepSeek Harness local workflow runner with bounded native subagents, command guardrails, provider usage observation, a real settings UI and native-hot-reload update checking.",
   "license": "MIT",
   "author": "Generic Workflow contributors",
   "homepage": "https://github.com/JY129279/dsh-generic-workflow#readme",
@@ -13,14 +13,16 @@
     "url": "https://github.com/JY129279/dsh-generic-workflow/issues"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": ["./client.js"],
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
+    "client.js",
     "src",
     "cordis.patch.yml",
     "locale/*.json",
@@ -40,14 +42,19 @@
     "dsh": "^0.3.0-rc.2",
     "node": ">=20"
   },
-  "dsh": {
+    "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-plugin-manager"]
     }
   },
   "scripts": {
     "check": "node scripts/check.mjs",
-    "test": "node --test test/engine.test.mjs test/security-and-limits.test.mjs test/package-and-tool.test.mjs test/policy-observability.test.mjs test/cli.test.mjs",
+    "test": "node --test test/engine.test.mjs test/security-and-limits.test.mjs test/package-and-tool.test.mjs test/policy-observability.test.mjs test/cli.test.mjs test/subagent.test.mjs test/ui-update.test.mjs",
     "demo": "node examples/demo.mjs",
     "benchmark": "node bench/benchmark.mjs"
   },

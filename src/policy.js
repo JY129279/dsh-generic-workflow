@@ -8,6 +8,31 @@ import { ensureDirInside, ensureWritableInside, realExistingInside } from './pat
 export const DECISIONS = ['allow', 'ask', 'deny']
 const STRENGTH = { allow: 1, ask: 2, deny: 3 }
 
+/**
+ * Opt-in plugin-wide guardrails (disabled by default for 0.1/0.2 recipe
+ * compatibility). They are intentionally small, literal rules for common
+ * destructive invocations, not an exhaustive command classifier.
+ */
+export const DANGEROUS_COMMAND_RULES = [
+  {
+    decision: 'deny',
+    label: 'shutdown / disk / filesystem formatting tools',
+    executable: ['shutdown', 'diskpart', 'format', 'mkfs', 'fsck'],
+  },
+  {
+    decision: 'deny',
+    label: 'recursive or forced deletion commands',
+    executable: ['rm', 'rmdir', 'del', 'erase', 'rd'],
+    argsAny: ['-rf', '-fr', '-r', '-f', '--recursive', '--force', '--no-preserve-root', '/s', '/q'],
+  },
+  {
+    decision: 'deny',
+    label: 'shells invoked to delete files or format disks',
+    executable: ['powershell', 'pwsh', 'cmd'],
+    argsAny: ['remove-item', 'rmdir /s', 'rd /s', 'del /f', 'del /q', 'format ', 'clear-disk', 'format-volume', 'remove-partition'],
+  },
+]
+
 function baseName(value) {
   // Compare by executable basename, normalizing the common Windows suffixes
   // so a rule for "node" also matches "C:\...\node.exe".
@@ -26,28 +51,45 @@ function baseName(value) {
  * individual argv token by substring. They are guardrails for trusted recipes,
  * not an operating-system sandbox.
  */
-export function evaluateCommandPolicy(workflow, step, executable, args) {
+export function evaluateCommandPolicy(workflow, step, executable, args, pluginPolicy = {}) {
   const cfg = workflow.commandPolicy ?? { default: 'allow', rules: [] }
   const name = baseName(executable)
   const argv = args.map((arg) => String(arg).toLowerCase())
   const matches = []
   const asList = (value) => Array.isArray(value) ? value : [value]
-  for (let index = 0; index < cfg.rules.length; index++) {
-    const rule = cfg.rules[index]
+  const considerRule = (rule, source, reason) => {
     const executableMatch = !rule.executable || asList(rule.executable).some((pattern) => {
       const wanted = baseName(pattern)
       return wanted === '*' || wanted === name
     })
-    if (!executableMatch) continue
+    if (!executableMatch) return
     const allMatch = !rule.argsAll || asList(rule.argsAll).every((pattern) => argv.some((arg) => arg.includes(String(pattern).toLowerCase())))
     const anyMatch = !rule.argsAny || asList(rule.argsAny).some((pattern) => argv.some((arg) => arg.includes(String(pattern).toLowerCase())))
     if (allMatch && anyMatch) {
-      matches.push({ decision: rule.decision, source: `commandPolicy.rules[${index}]`, reason: `matched rule ${index + 1} (${rule.decision})` })
+      matches.push({ decision: rule.decision, source, reason })
+    }
+  }
+  for (let index = 0; index < (cfg.rules?.length ?? 0); index++) {
+    considerRule(cfg.rules[index], `commandPolicy.rules[${index}]`, `matched rule ${index + 1} (${cfg.rules[index].decision})`)
+  }
+  if (pluginPolicy?.dangerousRules === true) {
+    for (let index = 0; index < DANGEROUS_COMMAND_RULES.length; index++) {
+      const rule = DANGEROUS_COMMAND_RULES[index]
+      considerRule(rule, `pluginConfig.dangerousRules[${index}]`, `enabled dangerous-rule guardrail: ${rule.label}`)
     }
   }
   const signals = [...matches]
   if (step.policy) signals.push({ decision: step.policy, source: `steps.${step.id}.policy`, reason: `step policy is ${step.policy}` })
   if (signals.length === 0) {
+    // New normalized recipes record whether commandPolicy was explicitly
+    // configured. Old/raw documents fall back to "explicit" when they carry
+    // any non-default signal, so 0.2 callers retain their exact behavior.
+    const recipeConfigured = typeof cfg.configured === 'boolean'
+      ? cfg.configured
+      : ((cfg.rules?.length ?? 0) > 0 || (cfg.default !== undefined && cfg.default !== 'allow'))
+    if (!recipeConfigured && DECISIONS.includes(pluginPolicy?.default)) {
+      return { decision: pluginPolicy.default, source: 'pluginConfig.commandPolicy.default', reason: `plugin settings default is ${pluginPolicy.default}` }
+    }
     const fallback = cfg.default ?? 'allow'
     return { decision: fallback, source: 'commandPolicy.default', reason: `recipe default is ${fallback}` }
   }

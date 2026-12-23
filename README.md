@@ -2,7 +2,7 @@
 
 一个**领域无关、Host-only、零运行时 npm 依赖**的 DeepSeek Harness（DSH）本地工作流运行器。重复、确定性的工作留在工作区执行：收集资料、运行脚本、提取事实、渲染模板、保存文件；默认只有唯一的 `agent` 步骤需要模型判断或创作。
 
-> 当前源码版本 **0.2.0**。仍是克制的 Host-only 运行器：默认恰好一个 agent 步骤；不做客户端 UI、主题、定时器、联网服务、向量数据库或多代理框架。[有界 subagent](docs/SUBAGENT_DESIGN.zh.md) 只有设计说明，**没有实现**。
+> 当前源码版本 **0.3.0**。核心仍是领域无关、零运行时 npm 依赖的本地运行器：默认恰好一个主 agent 步骤，旧配方行为不变；**可选有界结构化 subagent 默认关闭**，只有配方显式声明且用户在插件页开启后才运行。新增一个克制的 **DSH 插件设置/管理页**（Plugins → Generic Workflow），以及基于公开 GitHub Release 检查和 DSH 原生 registry 热更新的闭环。不做独立客户端框架、主题体系、定时器、向量数据库或通用多代理编排。
 
 ![Generic Workflow 示意图：厚重的本地资料经确定性漏斗变成一张小提示卡，只为模型判断暂停，随后生成并保存结果](docs/preview.svg)
 
@@ -28,13 +28,13 @@ AI 的推荐工作流、最少提问模板和配方约定见 [`docs/AI_AUTHORING
 
 - **DSH 插件管理**：在插件页选择本地目录，或让 `plugin_manager` 的 `install_bundle` 指向本仓库目录。
 - **GitHub 源码**：`dsh plugin --profile <你的profile> add github:JY129279/dsh-generic-workflow`。
-- **已发布的预构建包**：目前公开 Release 仍是 `v0.1.1`；`0.2.0` 的源码改动包含在仓库中，本次没有执行 git push、Release 或 npm publish。安装旧稳定包可用：
+- **已发布的预构建包**：目前公开 Release 仍是 `v0.1.1`；`0.2.0`/`0.3.0` 的源码改动在本地仓库，等待审批与独立测试，本次没有执行 git push、Release 或 npm publish。安装旧稳定包可用：
 
   ```sh
   dsh plugin --profile <你的profile> add https://github.com/JY129279/dsh-generic-workflow/releases/download/v0.1.1/dsh-generic-workflow-0.1.1.tgz
   ```
 
-安装后只注册一个模型工具 `generic_workflow`。`sessionProjections` 是**可选** usage 来源，不是加载硬依赖。
+安装后只注册一个模型工具 `generic_workflow`，并在 DSH 插件详情页的 **Plugins → 已安装 → Generic Workflow** 内提供真实设置/管理页。`sessionProjections` 是**可选** usage 来源，不是加载硬依赖。
 
 ## 跑通自带示例
 
@@ -198,6 +198,36 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 - **会话内 `rememberApproved`**：人工批准后，若 `rememberApproved:true`（或 CLI 选 `a`/返回 `'always'`），只为该会话保存**精确调用的 SHA-256 指纹**：cwd + 可执行字符串 + 完整渲染后的 argv（含固定脚本名）。相同会话、相同 cwd/可执行/argv 才复用；换参数、换 cwd、换会话都需要重新批准。若没有稳定 `sessionId`，需要记忆时 `APPROVAL_MEMORY_UNAVAILABLE` 且不 spawn。保存失败则 `APPROVAL_MEMORY_FAILED` 且不 spawn。
 - **只保存哈希**：`.generic-workflow/approvals/<sha256(sessionId)>.json` 里只有 `version/updatedAt` 与 `approved[<fingerprint>] = { approvedAt }`，**不保存命令、可执行文件名、参数或任何明文 secret**。memory 文件在 `.generic-workflow` 内，受路径/符号链接包含校验；建议不提交（已 ignore）。
 
+## 有界 subagent 步骤（0.3.0，默认关闭）
+
+真正实现已落地，详细契约见 [`docs/SUBAGENT_DESIGN.zh.md`](docs/SUBAGENT_DESIGN.zh.md)。要点：
+
+- 插件设置默认 `subagents.enabled=false`；旧配方仍恰好一个 `agent` 步骤，不受影响。含 `subagent` 的配方还必须显式声明顶层 `"subagents":{"maxCount":1..4,"maxConcurrency":1..2}`，否则校验失败。主 `agent` 仍恰好一个。
+- 插件设置与配方**共同限制**：`effectiveMaxCount=min(recipe, plugin)`，并发同理。MVP **串行执行**，实际同时最多一个子任务；`maxCount` 计算真实启动次数，失败/超时/无效输出的尝试和 retry 也消耗额度，达到上限明确 `SUBAGENT_LIMIT_REACHED`。插件默认 `maxCount=2` 给单个子任务留一次 retry 余量。
+- `subagent` 步骤支持 `task` 模板、`context` 文件、`outputSchema`（必填 object-rooted JSON Schema）以及 `maxBytes`（默认 1024，256..8192）、`timeoutMs`（默认 120000）。Schema 仅接受安装的 DSH 0.3 `assertObjectJsonSchema` 真正支持的 `type/oneOf/properties/required/additionalProperties/items/enum/const` + annotations；镜像里设计稿的 `maxLength` 不被 DSH 支持，会报错而不是假称生效。
+- DSH Host 工具调用通过真实 `ctx.subagents.startActivation({provider:'spawn', parent:exec.agent, prompt:[…], signal, delivery:'caller', outputSchema, maxDepth:0})` 启动新会话、无主对话历史、无父完成通知的子代理。只读取 `result.structured`，引擎再按 schema 校验并序列化，超过 `maxBytes` 失败；child transcript/普通文本/reasoning 永不回传或落盘到主结果。结果保存为 `subagent-<id>.json`，后续模板可用 `{{steps.<id>.text}}` 或 `{{steps.<id>.structured}}`。
+- 失败、超时、无效 schema、超过上限分别有可操作错误码；`retry` 只重跑失败步骤并在额度允许时再次调用。native `spawn` provider、服务或回调缺失时明确 `SUBAGENTS_UNAVAILABLE`，独立 CLI 不做假 native 调用。纯引擎接受注入的 `runSubagent(request)`，自动测试覆盖完整成功/失败/超时/额度链。
+- subagent usage 尽量读取子会话自己的 `tokenUsage`，存到 `step.subagentUsage` 和 `state.usage.subagents`；读不到就 `reported:false / unavailable`，绝不用父会话 usage 冒充。
+
+## DSH 插件设置/管理页（真实 UI，0.3.0）
+
+入口：**DSH Desktop/Web → 左侧「插件」→ 已安装 → Generic Workflow**。页面注册在真实 `plugins.bundle.config` 槽（key 为 `dsh-generic-workflow`），不是独立假页面，不替换宿主根节点、不导入 `@deepseek-ai/dsh-client-ui-primitives`、不读其他插件 DOM，只用 `--dsw-alias-*` 主题 token。
+
+页面提供：
+
+1. **命令护栏**：插件默认 `allow / ask / deny` 下拉；内置危险规则开关（默认关闭以保持兼容），开启后对直接调用的 `shutdown/diskpart/format/…`、`rm/del/rmdir/…` 的递归/强制参数、常见 shell 删除/格式化字样做 deny。UI 明示字面规则可被脚本内部绕过，不是沙箱；也明示普通工具无交互审批，ask 会 fail closed。插件默认只用于未显式配置自身 `commandPolicy` 的配方；recipe 明确策略不受覆盖，危险规则开启后可压过配方 `allow`。
+2. **有界 subagent**：默认关闭开关、`maxCount`（1–4）、`maxConcurrency`（1–2）；说明串行实际边界与尝试计数规则。
+3. **Usage 观测与预算提醒**：`usage.observe` 开关；可选 `budgetWarnTokens` 正整数（留空关闭）。预算仅当已报告 agentUsage 超过阈值时在 `status` 末尾增加 `budgetNotice=above-warn-threshold(N)-not-enforced`，不拦截、不估算 token。
+4. **版本与更新**：显示当前版本、安装来源、DSH 原生更新能力和上次检查结果。检查更新只 GET 公开 `https://api.github.com/repos/JY129279/dsh-generic-workflow/releases/latest`，校验稳定 SemVer 与 HTTPS 字段，不携带凭据、不跟随重定向；网络/证书/HTTP/限流/无效 JSON 都显示明确错误且不改当前安装。
+
+**保存是真实持久化**：Host 侧经已安装 DSH 的 `configEditor.edit(ctx.fiber.entry, …)` 写入当前 profile 的插件 config（不是插件自己改 `cordis.patch.yml`），随后按 DSH Loader 生命周期 reconciling/HMR；读取也来自重载后的 plugin config。UI 只是草稿，点击“保存设置”才写；校验失败、configEditor 不可用、写入拒绝都会显示原因，不声称成功。浏览器通过同源 fetch 访问插件自己的 Host 路由 `/api/generic-workflow/ui/{state,config,updates/check,updates/apply}`（注册在 DSH 已认证的 `connection.fetch` seam，限制 JSON 体积）。`client.js` 是自包含 `window.__ModuleLoader__` 工厂，locale 字典 `genericWorkflow` 提供中/英，刷新/HMR 后配置与界面保留。
+
+**更新边界（诚实）**：
+
+- 本页的“应用更新”只对 DSH `pluginManager.listBundles()` 标记 `update:'registry'` 的安装启用；先 `listVersions()` 验证目标确为新版、bundle=true、未弃用、兼容，再调用原生 `pluginManager.updateBundle(name,version,{})`。包校验、卸载、安装、HMR 热重载与失败恢复全部由 DSH 原生流水线完成，本插件不自己下载 tarball 或覆盖运行中的代码。
+- 当前开发安装通常是 `link:<local-checkout>` 本地链接，公开 Release 安装通常是 `file:<local-tarball>.tgz`；它们都不在原生 registry 自更新范围。此时 UI 可真实检查新版本，但 Apply 不启用并解释原因；更新 checkout 由开发者完成，DSH HMR 可重新加载。Git 固定提交安装由 DSH 插件页的原生 Update 处理，本页不伪造 pinned spec。这样避免不安全的自改运行中代码。
+- 自动测试用同接口 fake `pluginManager` 覆盖了 registry 闭环、`applied/restart-required`、失败回滚、refused/incompatible/deprecated 目标、网络/TLS/限流/无效输出、local/Git 拒绝。live DSH 上已实测 UI 保存/重载与真实 GitHub Release **TLS 证书链失败时不降级、不改安装**；未在真实 registry 发布本包，因此没有对实际 registry 安装执行线上更新（本机无 npm 登录，本轮禁止发布）。
+
 ## 状态、并发与恢复
 
 每次运行独占 `.generic-workflow/runs/<runId>/`：
@@ -225,7 +255,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 `state.json` 的 `usage.calls` / `modelVisibleBytes` 记录每次 `generic_workflow` 返回给模型的文本 UTF-8 字节数，与返回值逐字节核对；它不是 token 账单，也不含系统提示、用户请求、模型自己生成的工具参数/答案或供应商工具信封。`local.bytesIn/linesIn/bytesOut/linesOut` 记录运行器可观测的本地处理量：collect 原始文件、render/write 模板、command 捕获 stdout/stderr 与生成物。命令内部文件 IO 不混入。`help/lint/inspect` 是只读诊断，不写入某个 run 的 calls。
 
-### 2. agent 步骤的 provider usage（0.2.0）
+### 2. agent 步骤的 provider usage（0.3.0 增强）
 
 安装了 `@deepseek-ai/dsh-token-meter@0.3.0-rc.2` 的源码显示，它向 `ctx.sessionProjections` 注册 unit key `tokenUsage`，状态为：
 
@@ -246,22 +276,23 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
   baseline 阶段显示 `measuring`；未测量的旧 state 显示 `unavailable (not measured)`；宿主缺失、字段无效、totals 回退、读取抛错或 submit 时缺少 reader 都显示可读的 `unavailable (原因)`，不报错、不猜 token。
 - **口径限制**：这是 **start 暂停时到 submit 接受时的会话累计差值**。同一 DSH 会话在该区间内的其他模型调用、重试或并行任务可能被包含；它不是单步精确归属，也不是供应商账单或财务依据。`source=dsh:tokenUsage` 表示读的是该投影；真实 DSH 服务读取已按安装源码核对，自动测试使用同形状的 fake projection 覆盖读取、差值和降级，本任务没有调用实时付费模型来实测 provider 数值。
 - `state.usage.budget = { limitTokens:null, enforced:false }`、`state.agent.usage.budget=null` 仅为未来预算预留；**本版不拦截、不估算预算**。`state.usage.local` 等旧字段保留，`modelVisibleBytes` 与 provider token 不混算。
+- 0.3.0 可在设置页关闭 `usage.observe`：不读取 baseline，status 显示 `unavailable (usage observation is disabled in plugin settings)`；可设置 `budgetWarnTokens`，仅展示提醒，`state.agent.usage.budget={warnAtTokens,enforced:false}`，不改变流程成功/失败。
 
 ## 实测节省对照
 
-以下数字由本机真实执行 `npm run benchmark` 得出（2026-12-23，Windows `win32`，Node.js `v26.15.0`；离线，不调用任何模型；本仓库 0.2.0 当前工具描述/schema）。完整分项与口径见 [`docs/BENCHMARK.md`](docs/BENCHMARK.md)。
+以下数字由本机真实执行 `npm run benchmark` 得出（2026-12-23，Windows `win32`，Node.js `v26.15.0`；离线，不调用任何模型；本仓库 0.3.0 当前工具描述/schema）。完整分项与口径见 [`docs/BENCHMARK.md`](docs/BENCHMARK.md)。
 
-同一份 `reading-digest` 配方与脚本；大样本是脚本实际生成并落盘的 240 个确定性合成笔记（153,442 字节原文）。注意工具 description 更长（AI-first + help/lint/inspect 指引），所以固定 schema 载荷从 0.1.x 的约 2.4 KB 增至 **3,076 字节**，小语料的固定开销更明显，必须诚实展示。
+同一份 `reading-digest` 配方与脚本；大样本是脚本实际生成并落盘的 240 个确定性合成笔记（153,442 字节原文）。注意工具 description 继续变长（新增 bounded subagent 指引），固定 schema 载荷由 0.2.0 的 3,076 字节增至 **3,405 字节**，小语料的固定开销更明显，必须诚实展示。
 
 | 输入规模 | 朴素全塞基线（UTF-8 字节） | 插件真实工具结果 `start + submit` | 加一次工具 schema 固定载荷 | 仅工具结果降幅 | 含 schema 一次降幅 |
 |---|---:|---:|---:|---:|---:|
-| 自带 4 篇笔记（2,031 字节原始资料） | 8,389 | 3,587 | 6,663 | 57.24% | 20.57% |
-| 240 篇合成笔记（153,442 字节原始资料） | 322,515 | 3,670 | 6,746 | 98.86% | 97.91% |
+| 自带 4 篇笔记（2,031 字节原始资料） | 8,389 | 3,587 | 6,992 | 57.24% | 16.65% |
+| 240 篇合成笔记（153,442 字节原始资料） | 322,515 | 3,670 | 7,075 | 98.86% | 97.81% |
 
 怎么诚实理解：
 
-- 主基线包含“原始资料 + 配方/模板说明 2,410 + 本地中间结果”；`collected.md` 又带格式重复了原文，所以基线有意计入这种重复。若只算“原文 + 说明 + 小 facts + 一行 stdout”，大样本基线为 **157,643** 字节，对比插件 + 一次 schema 的 **6,746** 是约 **23.37 倍**，降幅约 **95.72%**；小样本为 **6,168** 字节，对比 **6,663** 反而**更贵约 8.0%**——小任务下固定 schema/提示开销可能完全抵消收益。
-- 按“三个模型请求的简单工具循环，schema 与上一次结果被重读”的保守模型估算，小样本累计 **15,146** 字节高于 8,389；大样本 **15,287** 低于 322,515。这不是供应商账单。
+- 主基线包含“原始资料 + 配方/模板说明 2,410 + 本地中间结果”；`collected.md` 又带格式重复了原文，所以基线有意计入这种重复。若只算“原文 + 说明 + 小 facts + 一行 stdout”，大样本基线为 **157,643** 字节，对比插件 + 一次 schema 的 **7,075** 是约 **22.28 倍**，降幅约 **95.51%**；小样本为 **6,168** 字节，对比 **6,992** 插件反而**更贵约 13.4%**——小任务下固定 schema/提示开销可能完全抵消收益。
+- 按“三个模型请求的简单工具循环，schema 与上一次结果被重读”的保守模型估算，小样本累计 **16,133** 字节高于 8,389；大样本 **16,274** 低于 322,515。这不是供应商账单。
 - 模型可见字节实测：`start` 2,331 / `submit` 1,256（小），2,389 / 1,281（大）；两例提示与预览均未截断。粗略 `ceil(bytes/4)` 仅作量级草估：小样本工具结果约 897、基线约 2,098；大样本约 918、基线约 80,629。**不是 tokenizer 实测，更不是费用。**
 - 结论：优势来自“重复执行 + 原始材料远大于模型所需小上下文”；不是任何任务都省，更不是把费用保证降低 98%。
 
@@ -277,28 +308,36 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 ## 验证与开发
 
-`npm test` 使用 `node:test`，不访问网络、无需安装依赖。当前 0.2.0 套件覆盖：原有完整本地流程/暂停提交/恢复/并发/路径越界/截断/脱敏，以及新增策略优先级与校验、approval 哈希与跨会话隔离、CLI 交互审批/会话、真实形状 tokenUsage 读取/差值/降级、旧 state 兼容、help/lint/inspect（含失败定位与截断）。本机最终通过与命令输出见交付总结。
+`npm test` 使用 `node:test`，不访问网络、无需安装依赖。当前 0.3.0 套件保留原有全部 35 项并新增 15 项，共 **50 项**：有界 subagent（schema/默认关闭/显式上限/串行/结构化校验/超时/错误/重试/usage/native 适配器/工具注入）、插件 config 严格校验与实际策略/usage 开关、更新检查（网络/TLS/HTTP/限流/无效 release/SemVer）、registry 原生更新闭环与回滚/拒绝、本地与 Git 边界、UI bridge/configEditor 持久化、四个认证路由与请求限额、Client 工厂/槽位/双语/theme token 静态检查。本机最终通过与命令输出见交付总结。
 
 核心文件：
 
 | 文件 | 作用 |
 |---|---|
-| `index.js` | Host 入口：`inject = ['tools','workingDirectory']`，`apply(ctx)` 注册一个工具；usage 投影可选，不阻断加载。 |
-| `src/tool.js` | 原始 `ToolDefinition`、AI-first description、8 actions、help 文本、可选 DSH usage 读取与有界错误结果；不导入 DSH 内部包。 |
-| `src/engine.js` | 状态机、策略/审批调用、步骤执行、usage 快照、锁、落盘、恢复、lint、inspect。 |
-| `src/policy.js` | 简单规则求值、精确调用指纹、会话审批哈希读写（不存明文 argv）。 |
-| `src/workflow.js` | 配方/输入/`commandPolicy` 严格校验与默认值。 |
+| `index.js` | Host 入口：`inject = ['tools','workingDirectory']`，`apply(ctx,config)` 校验插件配置、注册一个工具；在可选 `connection` 子上下文注册 UI 路由。 |
+| `client.js` | 自包含浏览器半端：`window.__ModuleLoader__` 懒工厂、`plugins.bundle.config` 槽、`genericWorkflow` 中英 locale、React 原生控件设置/更新页。 |
+| `src/config.js` | 插件配置默认值与严格校验（护栏、subagent、usage 开关/预算提醒）。 |
+| `src/tool.js` | 原始 `ToolDefinition`、AI-first description、8 actions、help 文本、可选 DSH usage 读取、native subagent 回调注入与有界错误结果；不导入 DSH 内部包。 |
+| `src/engine.js` | 状态机、策略/审批调用、collect/command/render/write/agent/subagent 执行、usage 快照/分账、锁、落盘、恢复、lint、inspect。 |
+| `src/native-subagent.js` | DSH `ctx.subagents.startActivation(spawn, caller, outputSchema, maxDepth:0)` 薄适配器，仅回传 structured + best-effort child usage。 |
+| `src/policy.js` | 简单规则求值、内置危险规则、精确调用指纹、会话审批哈希读写（不存明文 argv）。 |
+| `src/workflow.js` | 配方/输入/`commandPolicy`/`subagents`/结构化输出 schema 严格校验与默认值。 |
+| `src/updater.js` | 公开 GitHub Release 检查、SemVer、安全分类与 DSH 原生 registry 更新委托。 |
+| `src/ui-server.js` | 认证同源路由、configEditor 持久化、config/update/apply bridge。 |
 | `src/paths.js` / `src/text.js` | 路径包含检查、UTF-8 截断、脱敏。 |
 | `scripts/workflow-cli.mjs` | 共享引擎的零依赖 CLI：help/list/lint/start/status/inspect/submit/retry，交互审批。 |
 | `examples/reading-digest/` | 保留的通用示例工作区。 |
 | `examples/command-policy/` | 自包含的策略示例（default-deny + allow 规则、显式 ask 版本、本地 report 脚本）。 |
 | `examples/demo.mjs`、`bench/benchmark.mjs` | 离线端到端演示、可复现字节对照。 |
 | `docs/AI_AUTHORING.md` | 让 AI 帮人配置/运行的工作方法（含可复制提示）。 |
-| `docs/SUBAGENT_DESIGN.zh.md` | 有界 subagent 的**仅设计**，不实现。 |
+| `docs/SUBAGENT_DESIGN.zh.md` | 0.3.0 有界 subagent 的已实现契约、真实 DSH 接入与边界。 |
 
-## 已知局限（0.2.0）
+## 已知局限（0.3.0）
 
-- 默认恰好一个 `agent` 步骤；P2 有界 subagent 只有设计说明，没有运行时、命令、工具或预算拦截。无 UI、审批面板、自动模型调用、网络服务、调度或多代理。
+- 默认仍恰好一个主 `agent`；可选 `subagent` 仅在插件设置开启且配方显式声明 `subagents` 后允许。MVP 串行、每配方最多 4 个 subagent 步骤/实际调用（含 retry 尝试），没有并行子任务队列、递归委托、自动模型重试或多代理框架。预算只有提醒，不拦截。
+- subagent 的真实 native 调用只在 DSH Host 工具中可用；独立 CLI 或未注入回调的纯引擎调用会明确失败。自动测试以 fake provider/callback 与本机安装源码核对为证据，本轮未让真实付费模型执行一个子代理来核对 provider 数值；native 子 usage 若在结果结算时已回收则明确 unavailable。
+- 设置页是 bundle 详情页里的受控 React 页面，不是独立设置框架；风险规则只是字面护栏，可能误报或被脚本内部行为绕过。DSH 对普通 config 的重启/HMR 可能使一次保存响应短暂断开；权威值以 profile 持久化与重载后的页面为准。未做完整无障碍/多语言逐像素审计，仅实测当前中文 Desktop 页面与静态双语键覆盖。
+- 更新应用只走 DSH 原生 registry 包路径（Git 指向插件页原生操作）；本地 link/file 安装仅检查并解释原因，不自行下载覆盖。实际 live 检查在此机器因操作系统/代理证书链 `UNABLE_TO_VERIFY_LEAF_SIGNATURE` 失败，UI 正确显示错误、未降级为不安全下载、未改安装；真实 registry 发布安装的线上更新未实测。
 - command policy 是简单 basename/argv 字面子串规则，可被可信脚本内部行为绕过；它只守 recipe 直接调用。参数子串 allow/deny 可能误报，不解析 `bash -c`、PowerShell、cmd 或脚本内容；不做 shell 语法分析。
 - 普通 DSH 工具无交互审批 UI；`ask` 只能通过 CLI 或给 `startRun/submitRun/retryRun` 注入 `approve` 回调完成，否则 fail closed。`rememberApproved` 不是安全凭据；同会话同 argv 自动复用，若用户希望每次确认，请不要选择 `always`/`--remember`。默认 CLI 每次新会话；显式 `--session` 才跨进程复用。
 - DSH usage 读取使用 `sessionProjections.stateOf(session,'tokenUsage')`（与本任务指定一致；安装的 0.3.0-rc.2 源码将其标为 deprecated 但仍有实现）。它是会话累计差值，可能含同会话其他调用，不精确归属单步；Host 无投影或字段缺失时只显示 unavailable。未来 DSH 若移除旧 `stateOf`，需要改为持有投影 handle 或上游公开读取接口；本版没有伪造 token。
@@ -307,10 +346,10 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 ## 发布状态
 
-- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。当前工作副本是 0.2.0 优化改动；是否/何时推送、打 tag、发 Release 或 npm 包由维护者后续决定，本次未执行。
-- **公开预构建包**：现有 Release 仍为 `v0.1.1`；不要把 0.2.0 的文档当已发布制品。`npm pack --dry-run --json` 可在本地核对 0.2.0 包清单（应含 `scripts/workflow-cli.mjs` 与 `examples/command-policy`，不含任何 `runs/`、`approvals/`、临时目录或测试）。
-- **插件市场**：现有目录来源为 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)，需 PR 审核与合并后才会在 `dshmarket` 展示。0.2.0 新功能需在发布新版本后另行同步索引/目录信息（本任务未做任何外部发布）。
-- **兼容性**：`engines.dsh: "^0.3.0-rc.2"`，在已安装 DSH `0.3.0-rc.2` 上核对 `tokenUsage` 投影源码与旧工具注册 API；其他 0.3.x 版本未逐一实测。
+- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。当前工作副本是 0.3.0 优化改动；仅本地提交/安装验证，未 push、tag、Release、npm publish 或更新 PR/市场，等待审批与独立测试。发布清单见 `docs/RELEASE_CHECKLIST_0.3.0.md`。
+- **公开预构建包**：现有 Release 仍为旧版；不要把 0.3.0 文档当已发布制品。`npm pack --dry-run --json` 在本地核对 0.3.0 包清单（应含 `client.js`、`scripts/workflow-cli.mjs`、策略示例，不含 `runs/`、`approvals/`、`tmp/`、`node_modules`）。
+- **插件市场**：现有目录来源为 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)，需 PR 审核与合并后才会在 `dshmarket` 展示。0.3.0 需在新版本正式发布并独立测试通过后才同步索引/目录。
+- **兼容性**：`engines.dsh: "^0.3.0-rc.2"`，在已安装 DSH `0.3.0-rc.2` 上核对 `tokenUsage`、native `subagents`、Client slots、`connection.fetch`、`configEditor`、`pluginManager` 源码并完成当前 Desktop 安装的 UI/保存/HMR 实测；其他 0.3.x 版本未逐一实测。 `client.js` 是自包含浏览器模块，无新增运行时 npm 依赖。
 
 ## License
 

@@ -12,7 +12,7 @@ const exampleWorkspace = fileURLToPath(new URL('../examples/reading-digest/', im
 test('bundle manifest, Cordis patch, locale metadata, detail document, and original artwork are well formed', async () => {
   const pkg = await readJsonFile(path.join(projectRoot, 'package.json'))
   assert.equal(pkg.name, 'dsh-generic-workflow')
-  assert.equal(pkg.version, '0.2.0')
+  assert.equal(pkg.version, '0.3.0')
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.exports['.'], './index.js')
@@ -224,7 +224,8 @@ test('help is AI-first, read-only, works without a session, and respects maxByte
   const usage = await registered.execute({ action: 'help', topic: 'usage' }, noExec)
   assert.match(usage.text, /not exact per-step billing/)
   assert.match(usage.text, /unavailable/)
-  assert.match(usage.text, /budget fields are reserved/i)
+  assert.match(usage.text, /budget warning .*only displays and never blocks/i)
+  assert.match(usage.text, /Subagent usage is attributed separately/)
   const quick = await registered.execute({ action: 'help', topic: 'quickstart' }, noExec)
   assert.match(quick.text, /never invent a runId/)
   const bounded = await registered.execute({ action: 'help', topic: 'policy', maxBytes: 256 }, noExec)

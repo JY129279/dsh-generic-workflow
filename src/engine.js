@@ -19,9 +19,10 @@ import {
 } from './text.js'
 import {
   MAX_CONTEXT_FILE_BYTES, MAX_RESULT_BYTES, MAX_TEMPLATE_BYTES, MAX_WORKFLOW_BYTES,
-  normalizeWorkflow, resolveInputs, WORKFLOW_NAME,
+  normalizeWorkflow, resolveInputs, validateStructuredValue, WORKFLOW_NAME,
 } from './workflow.js'
 import { approvalFingerprint, evaluateCommandPolicy, isRememberedApproval, rememberApproval } from './policy.js'
+import { normalizePluginConfig } from './config.js'
 
 export const DEFAULT_MAX_BYTES = 4096
 export const MIN_MAX_BYTES = 256
@@ -174,6 +175,28 @@ function syncLocalTotals(state) {
   state.usage.local = local
   const agentUsage = state.agent?.usage
   state.usage.agent = { reported: Boolean(agentUsage?.reported), totalTokens: Number.isFinite(agentUsage?.totalTokens) ? agentUsage.totalTokens : null }
+  if (state.usage.subagents !== undefined || state.subagents !== undefined) {
+    const items = []
+    let totalTokens = 0
+    let reported = false
+    for (const step of state.steps) {
+      if (step.type !== 'subagent' || !step.subagentUsage) continue
+      const usage = step.subagentUsage
+      const item = {
+        stepId: step.id,
+        reported: Boolean(usage.reported),
+        totalTokens: usage.reported ? usage.totalTokens : null,
+        source: usage.source ?? null,
+        ...(usage.reported ? {} : { reason: usage.reason ?? 'unavailable' }),
+      }
+      items.push(item)
+      if (usage.reported) {
+        reported = true
+        totalTokens += usage.totalTokens
+      }
+    }
+    state.usage.subagents = { reported, totalTokens: reported ? totalTokens : null, items }
+  }
 }
 
 async function writeState(runDir, state) {
@@ -282,8 +305,15 @@ function initialState(runId, loaded, inputs) {
       modelVisibleBytes: 0,
       calls: [],
       agent: { reported: false, totalTokens: null },
+      subagents: { reported: false, totalTokens: null, items: [] },
       budget: { limitTokens: null, enforced: false },
       local: { bytesIn: 0, linesIn: 0, bytesOut: 0, linesOut: 0 },
+    },
+    subagents: {
+      configured: workflow.subagents !== undefined,
+      mode: 'serial',
+      startedCount: 0,
+      results: {},
     },
   }
 }
@@ -333,6 +363,11 @@ async function resolveVariable(name, context) {
         throw new FlowError('TEMPLATE_VAR_UNAVAILABLE', `template variable "${name}" is not available`)
       }
       return String(record.metrics?.exitCode ?? '')
+    }
+    if (definition.type === 'subagent') {
+      if (field !== 'text' && field !== 'structured') throw new FlowError('TEMPLATE_VAR_UNKNOWN', `subagent steps expose only .text/.structured, not "${field}"`)
+      if (record.status !== 'completed') throw new FlowError('TEMPLATE_VAR_UNAVAILABLE', `template variable "${name}" is not available yet`)
+      return readRunText(runDir, record.outputRel, 'subagent structured result')
     }
     if (!['text', 'stdout', 'stderr'].includes(field)) {
       throw new FlowError('TEMPLATE_VAR_UNKNOWN', `unknown step field in template variable "${name}"`)
@@ -599,7 +634,7 @@ async function commandStep(step, context) {
     GENERIC_WORKFLOW_WORKSPACE: workspace,
   }
   const invocationDisplay = commandDisplay(step.command[0], invocationArgs, secrets)
-  const verdict = evaluateCommandPolicy(workflow, step, step.command[0], invocationArgs)
+  const verdict = evaluateCommandPolicy(workflow, step, step.command[0], invocationArgs, runtime.pluginConfig?.commandPolicy ?? {})
   let approval = verdict.decision === 'allow' ? 'not-required' : verdict.decision
   if (verdict.decision === 'deny') {
     throw new FlowError('COMMAND_DENIED', `steps.${step.id}.policy denied "${invocationDisplay}" (${verdict.source}: ${verdict.reason}); remove or change the rule/step policy if this command is genuinely trusted`)
@@ -692,12 +727,181 @@ function extraErrorText(outcome, secrets, rawErr, safeOut) {
   return redactText(rawErr, secrets)
 }
 
+function normalizeSubagentUsage(raw, childSessionId) {
+  const base = { childSessionId: childSessionId ? String(childSessionId) : null }
+  if (!raw || raw.reported !== true) {
+    return {
+      reported: false, status: 'unavailable', source: raw?.source ?? null,
+      reason: redactText(raw?.reason ?? 'provider did not report child usage', []).slice(0, 300),
+      totalTokens: null, ...base,
+    }
+  }
+  const totals = raw.interval ?? raw.totals ?? raw
+  const interval = {}
+  for (const key of USAGE_KEYS) {
+    const value = totals?.[key]
+    if (!Number.isFinite(value) || value < 0) {
+      return { reported: false, status: 'unavailable', source: raw.source ?? null, reason: `provider child usage is missing or invalid at ${key}`, totalTokens: null, ...base }
+    }
+    interval[key] = Math.trunc(value)
+  }
+  return {
+    reported: true, status: 'measured', source: String(raw.source ?? 'subagent-provider').slice(0, 100),
+    interval, totalTokens: usageTotal(interval), ...base,
+  }
+}
+
+async function invokeSubagent(context, step, prompt, promptBytes, promptLines) {
+  const { state, workflow, runDir, workspace, workflowDir, runtime, signal, secrets } = context
+  const pluginConfig = runtime.pluginConfig ?? normalizePluginConfig(undefined)
+  if (workflow.subagents === undefined) {
+    throw new FlowError('SUBAGENT_CONFIG_REQUIRED', `steps.${step.id} is a subagent step but the recipe has no explicit subagents limits block`)
+  }
+  if (pluginConfig.subagents.enabled !== true) {
+    throw new FlowError('SUBAGENTS_DISABLED', `steps.${step.id} needs bounded subagents, but they are disabled in plugin settings; enable "Bounded subagents" in Plugins → Generic Workflow first (default is off), then retry`)
+  }
+  if (typeof runtime.runSubagent !== 'function') {
+    throw new FlowError('SUBAGENTS_UNAVAILABLE', `steps.${step.id} needs a native DSH subagent host callback; run generic_workflow from a DSH Host tool call (the standalone CLI has no native subagent provider) or inject runSubagent() when embedding the engine`)
+  }
+  state.subagents ??= { configured: true, mode: 'serial', startedCount: 0, results: {} }
+  state.subagents.results ??= {}
+  const effectiveCount = Math.min(workflow.subagents.maxCount, pluginConfig.subagents.maxCount)
+  const effectiveConcurrency = Math.min(workflow.subagents.maxConcurrency, pluginConfig.subagents.maxConcurrency)
+  // MVP executes subagent steps strictly serially, so one slot is used at a time.
+  if (effectiveConcurrency < 1) throw new FlowError('SUBAGENT_LIMIT_REACHED', `subagent concurrency cap for ${workflow.name} is below 1`)
+  if (state.subagents.startedCount >= effectiveCount) {
+    throw new FlowError('SUBAGENT_LIMIT_REACHED', `steps.${step.id}: recipe/plugin maxCount=${effectiveCount} is exhausted (${state.subagents.startedCount} actual subagent invocation(s) already started, including failed attempts and retries); increase the trusted recipe/plugin maxCount or start a new run`)
+  }
+  const request = {
+    runId: state.runId,
+    workflow: workflow.name,
+    stepId: step.id,
+    prompt,
+    outputSchema: step.outputSchema,
+    maxBytes: step.maxBytes,
+    timeoutMs: step.timeoutMs,
+    cwd: workspace,
+    promptBytes,
+    promptLines,
+    signal: null,
+  }
+  // Count and persist before invoking the provider: a crash after the child
+  // was actually started must not hand out an extra unbounded invocation.
+  state.subagents.startedCount += 1
+  state.subagents.mode = 'serial'
+  state.subagents.effectiveLimits = { maxCount: effectiveCount, maxConcurrency: effectiveConcurrency }
+  await writeState(runDir, state)
+
+  const controller = new AbortController()
+  let timedOut = false
+  let parentAborted = Boolean(signal?.aborted)
+  const onParentAbort = () => {
+    parentAborted = true
+    controller.abort(signal?.reason ?? new Error('aborted'))
+  }
+  if (parentAborted) controller.abort(signal?.reason ?? new Error('aborted'))
+  else signal?.addEventListener?.('abort', onParentAbort, { once: true })
+  let timer
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true
+      controller.abort(new Error('subagent timeout'))
+      reject(new Error('subagent timeout'))
+    }, step.timeoutMs)
+  })
+  let rawResult
+  try {
+    if (parentAborted) throw new FlowError('SUBAGENT_ABORTED', `subagent step ${step.id} was aborted before start`)
+    const running = Promise.resolve().then(() => runtime.runSubagent({ ...request, signal: controller.signal }))
+    // The provider may reject after a timeout won the race; consume it so it
+    // cannot become an unhandled rejection. The timeout remains the reported cause.
+    running.catch(() => {})
+    rawResult = await Promise.race([running, timeoutPromise])
+  } catch (error) {
+    if (timedOut) throw new FlowError('SUBAGENT_TIMEOUT', `subagent step ${step.id} timed out after ${step.timeoutMs} ms; the child was asked to abort and can be retried while maxCount permits`)
+    if (parentAborted || signal?.aborted) throw new FlowError('SUBAGENT_ABORTED', `subagent step ${step.id} was aborted`)
+    if (error instanceof FlowError) throw error
+    const code = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(error.code) ? error.code : 'SUBAGENT_FAILED'
+    const message = redactText(error?.message ?? String(error), secrets).slice(0, 500)
+    throw new FlowError('SUBAGENT_FAILED', `subagent step ${step.id} failed (${code}): ${message}; the child transcript was not added to the workflow result — fix the cause and retry while maxCount permits`)
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener?.('abort', onParentAbort)
+  }
+  if (!rawResult || typeof rawResult !== 'object' || !Object.hasOwn(rawResult, 'structured')) {
+    throw new FlowError('SUBAGENT_OUTPUT_INVALID', `subagent step ${step.id} returned no structured result; expected the native structured output matching outputSchema`)
+  }
+  let structured = rawResult.structured
+  let canonical
+  try {
+    canonical = JSON.stringify(structured)
+  } catch {
+    canonical = undefined
+  }
+  if (typeof canonical !== 'string') throw new FlowError('SUBAGENT_OUTPUT_INVALID', `subagent step ${step.id} structured result is not lossless JSON`)
+  const violations = validateStructuredValue(structured, step.outputSchema)
+  if (violations.length > 0) {
+    throw new FlowError('SUBAGENT_OUTPUT_INVALID', `subagent step ${step.id} structured result violates outputSchema: ${violations.slice(0, 8).join('; ')}${violations.length > 8 ? `; (+${violations.length - 8} more)` : ''}`)
+  }
+  const outputBytes = utf8Bytes(canonical)
+  if (outputBytes > step.maxBytes) {
+    throw new FlowError('SUBAGENT_OUTPUT_TOO_LARGE', `subagent step ${step.id} structured result is ${outputBytes} bytes, above maxBytes ${step.maxBytes}; ask for a shorter structured conclusion or raise the explicit limit`)
+  }
+  const outputRel = `subagent-${step.id}.json`
+  await writeRunText(runDir, outputRel, canonical, `steps.${step.id} structured output`)
+  const childSessionId = rawResult.childSessionId ? String(rawResult.childSessionId) : null
+  const provider = rawResult.provider ? String(rawResult.provider).slice(0, 80) : null
+  const subagentUsage = normalizeSubagentUsage(rawResult.usage, childSessionId)
+  const metrics = {
+    bytesIn: promptBytes,
+    linesIn: promptLines,
+    bytesOut: outputBytes,
+    linesOut: 1,
+    maxBytes: step.maxBytes,
+    timeoutMs: step.timeoutMs,
+    structuredBytes: outputBytes,
+    provider,
+    childSessionId,
+    usageReported: subagentUsage.reported,
+    ...(subagentUsage.reported ? { usageTotalTokens: subagentUsage.totalTokens } : { usageUnavailableReason: subagentUsage.reason }),
+  }
+  state.subagents.results[step.id] = { outputRel, bytes: outputBytes, childSessionId, provider, completedAt: now(), usage: subagentUsage }
+  return { ok: true, outputRel, subagentUsage, childSessionId, metrics }
+}
+
+async function subagentStep(step, context) {
+  const { state, workflow, runDir, workspace, workflowDir, secrets, runtime } = context
+  // Validate availability and the explicit global enable before counting an
+  // invocation or building context.
+  const pluginConfig = runtime.pluginConfig ?? normalizePluginConfig(undefined)
+  if (pluginConfig.subagents.enabled !== true) {
+    return invokeSubagent(context, step, '', 0, 0) // throws the same actionable SUBAGENTS_DISABLED error
+  }
+  if (workflow.subagents === undefined || typeof runtime.runSubagent !== 'function') {
+    return invokeSubagent(context, step, '', 0, 0)
+  }
+  const templateContext = { state, workflow, workflowDir, runDir, workspace, inputs: state.inputs }
+  let full = await renderTemplate(step.task, templateContext)
+  for (const relative of step.context) {
+    const located = await realExistingInside(runDir, relative, `steps.${step.id}.context`)
+    const stat = await fs.stat(located.absolute)
+    if (!stat.isFile()) throw new FlowError('CONTEXT_INVALID', `steps.${step.id}.context entry ${relative} is not a file`)
+    if (stat.size > MAX_CONTEXT_FILE_BYTES) throw new FlowError('CONTEXT_TOO_LARGE', `steps.${step.id}.context entry ${relative} exceeds ${MAX_CONTEXT_FILE_BYTES} bytes`)
+    full += `\n\n--- context: ${relative} ---\n${await fs.readFile(located.absolute, 'utf8')}`
+  }
+  full = redactText(full, secrets)
+  if (full.trim().length === 0) throw new FlowError('SUBAGENT_TASK_EMPTY', `subagent step ${step.id} rendered an empty task`)
+  await writeRunText(runDir, `subagent-${step.id}.prompt.md`, full, 'subagent prompt')
+  return invokeSubagent(context, step, full, utf8Bytes(full), countLines(full))
+}
+
 async function executeLocalStep(step, context) {
   switch (step.type) {
     case 'collect': return collectStep(step, context)
     case 'render': return renderStep(step, context)
     case 'write': return writeStep(step, context)
     case 'command': return commandStep(step, context)
+    case 'subagent': return subagentStep(step, context)
     default: throw new FlowError('STEP_INVALID', `unsupported local step type ${step.type}`)
   }
 }
@@ -752,7 +956,12 @@ const usageTotal = (totals) => USAGE_KEYS.reduce((sum, key) => sum + Number(tota
 
 async function captureUsageBaseline(state, runtime) {
   const usage = state.agent.usage ?? (state.agent.usage = {})
-  usage.budget = usage.budget ?? null
+  const warnAt = Number.isInteger(runtime.pluginConfig?.usage?.budgetWarnTokens) ? runtime.pluginConfig.usage.budgetWarnTokens : null
+  usage.budget = warnAt === null ? null : { warnAtTokens: warnAt, enforced: false }
+  if (runtime.pluginConfig?.usage?.observe === false) {
+    Object.assign(usage, { reported: false, status: 'unavailable', source: null, reason: 'usage observation is disabled in plugin settings', baseline: null, interval: null, totalTokens: null })
+    return
+  }
   if (typeof runtime.readUsage !== 'function') {
     Object.assign(usage, { reported: false, status: 'unavailable', source: usage.source ?? null, reason: 'no usage reader was supplied by the host', baseline: null, interval: null, totalTokens: null })
     return
@@ -808,7 +1017,11 @@ export function agentUsageSummary(state) {
   const u = usage.interval
   if (!u || !Number.isFinite(usage.totalTokens)) return 'agentUsage: unavailable (malformed reported usage)'
   const source = oneLine(usage.source ?? 'unknown-source', 80).replace(/\s+/g, '_') || 'unknown-source'
-  return `agentUsage: reported total=${usage.totalTokens} uncachedInput=${u.uncachedInputTokens} output=${u.outputTokens} cacheRead=${u.cacheReadTokens} cacheWrite=${u.cacheWriteTokens} source=${source} attribution=session-delta`
+  const warnAt = usage.budget?.warnAtTokens
+  const budgetNotice = Number.isInteger(warnAt) && usage.totalTokens > warnAt
+    ? ` budgetNotice=above-warn-threshold(${warnAt})-not-enforced`
+    : ''
+  return `agentUsage: reported total=${usage.totalTokens} uncachedInput=${u.uncachedInputTokens} output=${u.outputTokens} cacheRead=${u.cacheReadTokens} cacheWrite=${u.cacheWriteTokens} source=${source} attribution=session-delta${budgetNotice}`
 }
 
 async function advance(state, loaded, workflowDir, runDir, workspace, secrets, signal, runtime = {}) {
@@ -1062,6 +1275,7 @@ export async function listWorkflows({ workspace: workspaceInput, maxBytes: maxBy
 /** Start a run and execute local steps until the agent pauses, fails, or finishes. */
 export async function startRun(options = {}) {
   const maxBytes = normalizeMaxBytes(options.maxBytes)
+  const pluginConfig = normalizePluginConfig(options.pluginConfig)
   const workspace = await prepareWorkspace(options.workspace)
   const loaded = await readWorkflowFile(workspace, options.workflow)
   const { values, secrets } = resolveInputs(loaded.workflow.inputs, options.inputs)
@@ -1073,7 +1287,7 @@ export async function startRun(options = {}) {
     // A new run cannot have a prior lock holder; the lock still covers the
     // whole pipeline uniformly and protects against accidental concurrent calls.
     const fresh = await readState(runDir)
-    await advance(fresh, loaded, loaded.workflowDir, runDir, workspace, secrets, options.signal, options)
+    await advance(fresh, loaded, loaded.workflowDir, runDir, workspace, secrets, options.signal, { ...options, pluginConfig })
     return finishCall(fresh, runDir, workspace, maxBytes, 'start')
   })
 }
@@ -1081,6 +1295,7 @@ export async function startRun(options = {}) {
 /** Submit the model's answer to the paused agent step and continue locally. */
 export async function submitRun(options = {}) {
   const maxBytes = normalizeMaxBytes(options.maxBytes)
+  const pluginConfig = normalizePluginConfig(options.pluginConfig)
   const workspace = await prepareWorkspace(options.workspace)
   if (typeof options.result !== 'string' || options.result.trim().length === 0) {
     throw new FlowError('RESULT_REQUIRED', 'result must be a non-empty string containing the answer to the agent prompt')
@@ -1125,7 +1340,7 @@ export async function submitRun(options = {}) {
     // workflow.json already stores the normalized workflow. Its templates and
     // command scripts are read from the workspace at resume time.
     const workflowDir = path.join(workspace, '.generic-workflow', 'workflows')
-    await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secrets, options.signal, options)
+    await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secrets, options.signal, { ...options, pluginConfig })
     return finishCall(state, runDir, workspace, maxBytes, 'submit')
   })
 }
@@ -1145,6 +1360,7 @@ export async function getRunStatus(options = {}) {
 /** Retry only the failed step; previously completed local steps stay completed. */
 export async function retryRun(options = {}) {
   const maxBytes = normalizeMaxBytes(options.maxBytes)
+  const pluginConfig = normalizePluginConfig(options.pluginConfig)
   const workspace = await prepareWorkspace(options.workspace)
   const runDir = await existingRunDir(workspace, options.runId)
   return withRunLock(runDir, async () => {
@@ -1174,7 +1390,7 @@ export async function retryRun(options = {}) {
     const workflow = normalizeWorkflow(parsed, { expectedName: state.workflow })
     const workflowDir = path.join(workspace, '.generic-workflow', 'workflows')
     if (state.agent.submitted && state.agent.usage?.status === 'measuring') await finalizeAgentUsage(state, options)
-    await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secretsFor(workflow, state), options.signal, options)
+    await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secretsFor(workflow, state), options.signal, { ...options, pluginConfig })
     return finishCall(state, runDir, workspace, maxBytes, 'retry')
   })
 }
@@ -1187,8 +1403,9 @@ export async function inspectRun(workspaceInput, runId) {
 }
 
 /** Static recipe check. Never executes a command or creates a run. */
-export async function lintWorkflow({ workspace: workspaceInput, workflow: name, maxBytes: maxBytesInput } = {}) {
+export async function lintWorkflow({ workspace: workspaceInput, workflow: name, maxBytes: maxBytesInput, pluginConfig: pluginConfigInput } = {}) {
   const maxBytes = normalizeMaxBytes(maxBytesInput)
+  const pluginConfig = normalizePluginConfig(pluginConfigInput)
   const workspace = await prepareWorkspace(workspaceInput)
   const errors = []
   const warnings = []
@@ -1202,7 +1419,7 @@ export async function lintWorkflow({ workspace: workspaceInput, workflow: name, 
   const { workflow, workflowDir } = loaded
   const produced = new Set()
   for (const step of workflow.steps) {
-    if (step.type === 'agent') {
+    if (step.type === 'agent' || step.type === 'subagent') {
       for (const relative of step.context) {
         if (produced.has(relative)) continue
         // A command can still create this file at runtime; lint cannot know its side effects.
@@ -1233,6 +1450,15 @@ export async function lintWorkflow({ workspace: workspaceInput, workflow: name, 
       }
     }
     if (step.outputRel ?? step.to) produced.add(step.outputRel ?? step.to)
+  }
+  if (workflow.subagents !== undefined) {
+    if (!pluginConfig.subagents.enabled) {
+      warnings.push('pluginSettings.subagents.enabled: bounded subagents are disabled in plugin settings (the default). The recipe is structurally valid, but start will fail with SUBAGENTS_DISABLED until enabled in Plugins → Generic Workflow.')
+    } else {
+      const effectiveCount = Math.min(workflow.subagents.maxCount, pluginConfig.subagents.maxCount)
+      const effectiveConcurrency = Math.min(workflow.subagents.maxConcurrency, pluginConfig.subagents.maxConcurrency)
+      warnings.push(`pluginSettings.subagents: effective limits maxCount=${effectiveCount} (${workflow.subagents.maxCount} recipe, ${pluginConfig.subagents.maxCount} plugin) and maxConcurrency=${effectiveConcurrency}; MVP executes subagent steps serially (one active at a time), and maxCount counts actual attempts including retries.`)
+    }
   }
   const agentSteps = workflow.steps.filter((step) => step.type === 'agent')
   const lines = [`status: ${errors.length ? 'error' : 'ok'}`, `workflow: ${workflow.name}`, `steps: ${workflow.steps.length}`, `agentSteps: ${agentSteps.length}`, `commandPolicyDefault: ${workflow.commandPolicy.default}`]
@@ -1281,6 +1507,11 @@ export async function inspectRunTrace({ workspace: workspaceInput, runId, maxByt
     const timing = stepTiming(record, m, nowMs)
     if (timing) bits.push(timing)
     if (record.type === 'command') bits.push(`exitCode=${m.exitCode ?? '-'}`, `stdoutBytes=${m.stdoutBytes ?? 0}`, `stderrBytes=${m.stderrBytes ?? 0}`, `policy=${m.approval ?? m.policyDecision ?? '-'}`)
+    if (record.type === 'subagent') {
+      bits.push(`provider=${m.provider ?? '-'}`, `structuredBytes=${m.structuredBytes ?? 0}`, `maxBytes=${m.maxBytes ?? '-'}`)
+      if (m.usageReported) bits.push(`usageTotalTokens=${m.usageTotalTokens}`)
+      else if (record.status === 'completed') bits.push(`usage=unavailable`)
+    }
     if (m.bytesOut !== undefined) bits.push(`bytesOut=${m.bytesOut}`)
     lines.push(bits.join(' '))
     if (record.error) lines.push(`   error: ${record.error.code}: ${oneLine(record.error.message ?? '', 240)}`)

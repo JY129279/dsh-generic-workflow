@@ -2,6 +2,43 @@
 
 本项目遵循语义化版本。日期以 Asia/Shanghai 为准。
 
+## [0.3.0] - 2026-12-23
+
+### Added
+
+- **真正可用的有界 subagent（默认关闭）**：新增可选 `subagent` 步骤与顶层显式 `subagents:{maxCount:1..4,maxConcurrency:1..2}`。旧配方仍恰好一个 `agent` 主步骤、零改动；只有插件设置开启且配方显式声明时才允许 subagent 步骤。实际上限取 `min(recipe, plugin)`；MVP 严格串行，`maxCount` 计入失败/超时/无效输出与 retry 的实际启动次数，持久化 `startedCount`，耗尽时 `SUBAGENT_LIMIT_REACHED`。
+- **原生 DSH subagent 适配层**：`src/native-subagent.js` 使用安装版 `ctx.subagents.startActivation({provider:'spawn',delivery:'caller',outputSchema,maxDepth:0,parent,signal})`；新会话、无主对话历史、caller delivery 无父完成通知、叶节点不可递归。仅接受/二次校验 `SubagentResult.structured` 并保存 `subagent-<id>.json`，只供后续模板以 `{{steps.<id>.text/.structured}}` 使用；绝不经由 workflow 工具回传 child transcript。
+- **结构化输出与失败语义**：`outputSchema` 按 DSH 0.3 实际 enforced subset（type/oneOf/properties/required/additionalProperties/items/enum/const + annotations）校验；`maxBytes`（默认 1024）限制紧凑 JSON 字节。区分 `SUBAGENTS_DISABLED`、`SUBAGENTS_UNAVAILABLE`、`SUBAGENT_FAILED/TIMEOUT/OUTPUT_INVALID/OUTPUT_TOO_LARGE/LIMIT_REACHED`，可定位、可 retry（额度允许）。纯引擎通过 `runSubagent` 注入，独立 CLI 没有 native 回调会明确失败。
+- **尽力分账 usage**：native 适配器在子会话仍驻留时读其自己的 `tokenUsage`，写入 `step.subagentUsage` 与 `state.usage.subagents`（仅 reported 汇总）；不可用明确 `unavailable`，不拿父 usage 冒充。`inspect` 显示 provider、structured 字节、上限和 usage。
+- **真实的插件设置/管理 UI**：`client.js` 为自包含 `window.__ModuleLoader__` 工厂，注入 `slots`/`locale`，注册到 `plugins.bundle.config` 的 `dsh-generic-workflow` key；`package.json` 新增 `./client` export、`dsh.client`、`files` 与 `sideEffects`。纯 `--dsw-alias-*` theme token、中英 `genericWorkflow` 字典、无第三方 UI 依赖。页面含：命令默认 allow/ask/deny、内置危险规则开关及清晰列表、bounded subagent 开关/maxCount/maxConcurrency、usage 观测开关与可选预算提醒阈值、版本/来源/原生更新能力/更新检查与应用状态。
+- **配置真正驱动行为**：`src/config.js` 严格校验并兼容默认值：`commandPolicy.default=allow`、`dangerousRules=false`、`subagents.enabled=false`、`maxCount=2`、`maxConcurrency=1`、`usage.observe=true`、`budgetWarnTokens=null`。插件默认作用域只覆盖未自行声明 commandPolicy 的配方，内置危险规则开启后可压过配方 allow；预算阈值触发时只在 status 追加不拦截的 `budgetNotice`，`usage.observe=false` 不读 totals 并显示 disabled。
+- **Authenticated UI Host API + 持久化**：`src/ui-server.js` 在可选 `connection.fetch` 上注册 GET state、POST config、POST updates/check、POST updates/apply 四路由，JSON 16 KiB 上限、no-store/nosniff。保存调用 DSH `configEditor.edit(ctx.fiber.entry,…)` 写入 profile 配置并由 Loader/HMR 重载；失败/缺失编辑器和非法候选不宣称保存。
+- **更新检查与原生热更新接入**：`src/updater.js` 只 GET 公开 HTTPS GitHub Release，验证 SemVer/稳定 channel/HTTPS 资产，分类超时、网络、TLS 证书、HTTP、限流、无效 JSON/Release；不发送凭据、不跟重定向、不不安全降级。仅对 DSH `listBundles().update==='registry'` 的安装，先 `listVersions()` 验证目标 bundle/兼容/未弃用，再调用原生 `pluginManager.updateBundle` 完成校验、安装、HMR 与失败回滚；Git/local link/file 仅检查并解释，不自行下载或改写运行中代码。
+- [`docs/RELEASE_CHECKLIST_0.3.0.md`](docs/RELEASE_CHECKLIST_0.3.0.md)：待审批的 tag/Release 资产/市场条目/独立测试脚本/回滚清单，不预先执行发布。
+
+### Changed
+
+- `src/workflow.js` 增加 `subagent`、顶层 `subagents`、结构化 schema 校验；规范化 `commandPolicy.configured` 内部标志以区分“缺省继承插件默认”与“配方显式选择”，旧 state 无该字段仍兼容。
+- `src/tool.js` description/help 更新 AI-first bounded subagent、设置页、预算提醒边界；工具仍是唯一 `generic_workflow` 与八个 action，无新增模型工具。
+- `index.js` `apply(ctx, config)` 校验配置，向工具/路由传递；`connection` 为可选子上下文，headless/CLI 不因 UI 被阻断。
+- 版本 0.3.0、locale、README、BENCHMARK、有界 subagent 设计文档（从“仅设计”改为已实现契约）同步。
+
+### Verification（本地、离线或本机安装）
+
+- `npm run check`：**27 个 JavaScript 模块**通过 `node --check`，**6 个 JSON** 与 bundle 清单通过解析。
+- `npm test`：**50 项通过，0 失败，0 跳过**（保留原 35 项 + 15 项 subagent/config/UI/updater 新测）。
+- `npm run demo`：旧 `reading-digest` 全流程仍通过，缓存清理。
+- `npm run benchmark`：schema 因新工具说明从 3,076 增至 3,405；小样本工具结果 3,587 vs 基线 8,389，含一次 schema 6,992（降幅 16.65%）；去重小基线 6,168 下插件更贵约 13.4%。大样本结果 3,670 vs 322,515，含 schema 7,075（降幅 97.81%）；去重基线 157,643 下约 22.28 倍。详见 BENCHMARK。
+- `npm pack --dry-run --json`：核对包含 client/CLI/新源码/文档/示例，无运行、审批、临时、node_modules、tgz（最终输出见交付总结）。
+- **当前 DSH Desktop `0.3.0-rc.2` 实际安装**（profile 已链接该仓库）：重新组合后 `plugins.bundle.config` 槽出现 `key=dsh-generic-workflow` 活跃 occupant；实际打开 Plugins → Generic Workflow 设置页，截图确认三组设置与版本/更新区渲染。通过界面切换危险规则与 bounded subagent、点击保存，profile 的 `cordis.patch.yml` 确实写入相应 config；重载后 UI/配置保留；随后通过界面恢复默认并再次确认持久化。实际点击“检查更新”得到 `TLS certificate verification failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE)`，UI 显示可操作错误且未降级/未改安装。`generic_workflow` 工具仍在运行列表。
+
+### Known limitations / not yet verified
+
+- 未在真实 registry 安装的线上包上执行 Apply 更新（本机无 npm 登录、未发布 0.3.0）；原生 registry 闭环以同接口 fake pluginManager 完整测试，原生 HMR 重载以本地 link 配置保存/重载实测。实际 GitHub 检查受本机证书链阻碍，未伪造成功。
+- 未调用真实付费模型核对 native subagent provider 返回的 usage 数值或真实子会话完成；native 适配器/纯引擎/工具注入以 fake 同形接口和安装源码核对。原生子 usage 在会话回收后可能 unavailable。
+- subagent 只串行、叶节点、单个结构化结果，无并行队列/自动重试/递归；独立 CLI 不支持 native subagent。预算仅提醒，不拦截。
+- 未进行独立 WorkBuddy 验收、跨操作系统/POSIX 可执行位实机、更深无障碍/多语言逐像素审计。
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

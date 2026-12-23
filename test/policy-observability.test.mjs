@@ -194,7 +194,7 @@ test('command policy validation is strict and defaults remain backward compatibl
   assert.equal(result.status, 'failed')
   assert.match(result.text, /COMMAND_APPROVAL_REQUIRED/)
   const saved = JSON.parse(await fs.readFile(path.join(workspace, '.generic-workflow', 'runs', result.runId, 'workflow.json'), 'utf8'))
-  assert.deepEqual(saved.commandPolicy, { default: 'allow', rules: [] })
+  assert.deepEqual(saved.commandPolicy, { default: 'allow', rules: [], configured: false })
 })
 
 test('remembered approval stores only exact-argv hashes; changed argv needs a fresh approval and missing session fails closed', async (t) => {

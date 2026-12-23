@@ -5,6 +5,8 @@ import {
   startRun, submitRun,
 } from './engine.js'
 import { redactText, truncateUtf8 } from './text.js'
+import { normalizePluginConfig } from './config.js'
+import { runNativeSubagent } from './native-subagent.js'
 
 const ACTIONS = ['list', 'start', 'submit', 'status', 'retry', 'inspect', 'lint', 'help']
 const FIELDS = new Set(['action', 'workflow', 'inputs', 'runId', 'result', 'maxBytes', 'rememberApproved', 'topic'])
@@ -14,6 +16,7 @@ const HELP = {
   overview: [
     'Generic Workflow runs trusted multi-step recipes saved in THIS workspace at .generic-workflow/workflows/<name>.json.',
     'Local steps (collect, command, render, write) run on this machine without calling a model. Exactly one agent step pauses and returns a bounded prompt; your (the AI assistant\'s) job is to complete that prompt and submit the answer, after which local steps resume.',
+    'Optional bounded subagents are OFF by default and never change old recipes: a recipe must explicitly declare subagents:{maxCount,maxConcurrency} and subagent steps with an object outputSchema. Only short schema-validated JSON returns to the workflow; the child transcript is not added to the main context. The user enables them in Plugins → Generic Workflow settings.',
     'Typical loop: help -> list -> start -> while awaiting_agent do the prompt carefully -> submit -> tell the user the saved output path.',
     'Use it for repeatable local pipelines. Do NOT wrap one-off questions or ordinary shell commands in a recipe. command steps run trusted local code with the user\'s permissions; this is guardrails, not a sandbox. Read topic=policy before approving commands.',
   ].join('\n'),
@@ -29,6 +32,7 @@ const HELP = {
     'To help a non-technical user configure a new workflow: ask only necessary business questions, then author the JSON for them.',
     'Recipe skeleton: {"name":"my-task","version":1,"description":"...","inputs":{"topic":{"type":"string","required":true}},"steps":[{"id":"think","type":"agent","prompt":"Do the task for {{inputs.topic}}","maxBytes":2048},{"id":"save","type":"write","to":"result.md","content":"{{agent}}"}]}',
     'Allowed local types: collect(from,to,extensions?), command(command[],args?,cwd?,timeoutMs?,policy?), render(template,to), write(to,content). Always exactly one agent(prompt|promptFile,context?,maxBytes?).',
+    'Optional subagent step (off by default): {"id":"reviewer","type":"subagent","task":"...","context":["facts.json"],"outputSchema":{"type":"object","additionalProperties":false,"required":["verdict","reason"],"properties":{"verdict":{"type":"string","enum":["pass","fail"]},"reason":{"type":"string"}}},"maxBytes":1024}. Requires top-level "subagents":{"maxCount":1..4,"maxConcurrency":1..2} and the user must enable bounded subagents in Plugins settings. Supported schema keywords are only type/oneOf/properties/required/additionalProperties/items/enum/const plus annotations; maxLength is not enforced by DSH and is rejected. MVP runs subagent steps serially; maxCount counts actual attempts including retries.',
     'Write the recipe to .generic-workflow/workflows/<name>.json, then call {"action":"lint","workflow":"<name>"} and explain the plan in plain language before start.',
     'New AI-generated recipes that contain commands should start with policy "ask" on those command steps (or commandPolicy.default "ask"). In a normal DSH tool call there is no interactive approval prompt, so ask fails closed with no process spawned. Explain this to the user in plain language and suggest the bundled CLI, or only after the user explicitly confirms the exact trusted commands adjust the recipe policy; never bypass approval yourself.',
   ].join('\n'),
@@ -40,7 +44,8 @@ const HELP = {
   ].join('\n'),
   usage: [
     'status appends one compact agentUsage line, even when the body must be truncated. DSH provider-reported uncachedInput/output/cacheRead/cacheWrite totals are snapshotted at the start pause and again at submit; their delta is stored in state.agent.usage.interval and summarized in state.usage.agent. Other model calls in the same DSH session during that interval may be included; this is a best-effort session interval, not exact per-step billing.',
-    'If the host does not expose usage, the field degrades to unavailable and the workflow still runs. Local-step work makes no model calls. Budget fields are reserved metadata only; this version does not block on a token budget.',
+    'If the host does not expose usage or observation is disabled in plugin settings, the field degrades to unavailable and the workflow still runs. Local-step work makes no model calls. A user-configured budget warning may append budgetNotice=above-warn-threshold(N)-not-enforced to status; it only displays and never blocks.',
+    'Subagent usage is attributed separately when the native child session projects tokenUsage; otherwise state.usage.subagents marks it unavailable. It is never guessed from parent usage.',
     'inspect {runId} shows bounded per-step timing, exit code and previews. lint {workflow} is read-only and catches recipe problems before start.',
   ].join('\n'),
 }
@@ -52,6 +57,7 @@ const TOOL_DESCRIPTION = [
   'Use it when a repeatable task is already defined as a recipe and local work (collecting files, scripts, templates, formatting, saving) should stay on this machine; only the single agent step uses your judgment. Do not use it for one-off tasks, as a wrapper for ordinary shell commands, or for untrusted third-party recipes: command steps execute local code with the user\'s permissions and are not a security sandbox.',
   'Actions: list (read-only); help (read-only guidance); start (workflow, optional inputs); submit (runId, result); status (runId, includes agent usage when reported); retry (runId, only failed step); inspect (runId, bounded trace/timings/previews); lint (workflow, static validation, executes nothing).',
   'When a new user asks to automate a repeated task, use help topic=authoring: ask only necessary business questions, draft .generic-workflow/workflows/<name>.json for them, lint it, explain the plan, then start. Command policy "ask" fails closed without an interactive approval channel; never bypass it.',
+  'Bounded subagents are off by default. Only use a subagent step when the recipe explicitly declares subagents limits and the user has enabled them in Plugins → Generic Workflow settings; if disabled, SUBAGENTS_DISABLED tells the user what to enable. Never invent child output: only schema-validated structured JSON is returned.',
   'Each result is bounded by maxBytes and returns only status, next action, necessary workspace-relative paths, and a bounded prompt/preview.',
 ].join(' ')
 
@@ -162,7 +168,8 @@ function readDshUsage(ctx, session) {
 }
 
 /** Build a plain ToolDefinition matching DSH 0.3.x. No DSH package is imported at runtime. */
-export function createGenericWorkflowTool(ctx) {
+export function createGenericWorkflowTool(ctx, configInput) {
+  const pluginConfig = normalizePluginConfig(configInput)
   return {
     name: 'generic_workflow',
     description: TOOL_DESCRIPTION,
@@ -199,10 +206,12 @@ export function createGenericWorkflowTool(ctx) {
           rememberApproved: input.rememberApproved === true,
           usageSource: 'dsh:tokenUsage',
           readUsage: () => readDshUsage(ctx, session),
+          pluginConfig,
+          runSubagent: (request) => runNativeSubagent(ctx, exec.agent, request),
         }
         let result
         if (input.action === 'list') result = await listWorkflows({ workspace, maxBytes })
-        else if (input.action === 'lint') result = await lintWorkflow({ workspace, workflow: input.workflow, maxBytes })
+        else if (input.action === 'lint') result = await lintWorkflow({ workspace, workflow: input.workflow, maxBytes, pluginConfig })
         else if (input.action === 'inspect') result = await inspectRunTrace({ workspace, runId: input.runId, maxBytes })
         else if (input.action === 'start') result = await startRun({ workspace, workflow: input.workflow, inputs: input.inputs, maxBytes, signal: exec.signal, ...runtime })
         else if (input.action === 'submit') result = await submitRun({ workspace, runId: input.runId, result: input.result, maxBytes, signal: exec.signal, ...runtime })
