@@ -15,12 +15,14 @@ test('plugin config defaults and strict validation preserve 0.2 behavior while e
     commandPolicy: { default: 'allow', dangerousRules: false },
     subagents: { enabled: false, maxCount: 2, maxConcurrency: 1 },
     usage: { observe: true, budgetWarnTokens: null },
+    outputs: { enabled: false, root: '.generic-workflow/runs', template: '{{runId}}', overwrite: 'error' },
   })
   assert.deepEqual(normalizePluginConfig({}), defaultPluginConfig())
   assert.deepEqual(normalizePluginConfig({ commandPolicy: { default: 'ask' }, subagents: { enabled: true }, usage: { budgetWarnTokens: 500 } }), {
     commandPolicy: { default: 'ask', dangerousRules: false },
     subagents: { enabled: true, maxCount: 2, maxConcurrency: 1 },
     usage: { observe: true, budgetWarnTokens: 500 },
+    outputs: { enabled: false, root: '.generic-workflow/runs', template: '{{runId}}', overwrite: 'error' },
   })
   assert.equal(normalizePluginConfig({ usage: { observe: false, budgetWarnTokens: null } }).usage.budgetWarnTokens, null)
   const bad = [
@@ -324,6 +326,7 @@ test('UI bridge: state -> validate/save via configEditor -> persisted config rea
     commandPolicy: { default: 'deny', dangerousRules: true },
     subagents: { enabled: true, maxCount: 4, maxConcurrency: 2 },
     usage: { observe: true, budgetWarnTokens: 5000 },
+    outputs: { enabled: true, root: 'outputs', template: '{{workflow}}/{{date}}/{{runId}}', overwrite: 'version' },
   }
   const saved = await bridge.saveConfig(candidate)
   assert.equal(saved.ok, true)
@@ -331,6 +334,7 @@ test('UI bridge: state -> validate/save via configEditor -> persisted config rea
   assert.deepEqual(raw.commandPolicy, candidate.commandPolicy)
   assert.deepEqual(raw.subagents, candidate.subagents)
   assert.deepEqual(raw.usage, candidate.usage)
+  assert.deepEqual(raw.outputs, candidate.outputs)
   assert.deepEqual((await bridge.getState()).config, candidate)
   const invalid = await bridge.saveConfig({ ...candidate, subagents: { enabled: true, maxCount: 99, maxConcurrency: 1 } })
   assert.equal(invalid.ok, false)
@@ -350,7 +354,7 @@ test('UI bridge: state -> validate/save via configEditor -> persisted config rea
   assert.equal(manager.calls.update.length, 0)
 })
 
-test('registered authenticated routes expose only the four scoped operations and reject malformed/oversized requests', async () => {
+test('registered authenticated routes expose only the six scoped operations and reject malformed/oversized requests', async () => {
   let config = {}
   const entry = { id: 'generic-workflow' }
   const manager = fakeManager()
@@ -383,6 +387,8 @@ test('registered authenticated routes expose only the four scoped operations and
   assert.deepEqual(byPath[UI_ROUTES.config].methods, ['POST'])
   assert.deepEqual(byPath[UI_ROUTES.checkUpdates].methods, ['POST'])
   assert.deepEqual(byPath[UI_ROUTES.applyUpdate].methods, ['POST'])
+  assert.deepEqual(byPath[UI_ROUTES.outputs].methods, ['GET'])
+  assert.deepEqual(byPath[UI_ROUTES.outputContent].methods, ['GET'])
 
   const getResponse = await byPath[UI_ROUTES.state].fetch(new Request(`http://127.0.0.1${UI_ROUTES.state}`))
   assert.equal(getResponse.status, 200)
@@ -414,7 +420,7 @@ test('registered authenticated routes expose only the four scoped operations and
   assert.equal((await applied.json()).status, 'updated-hot')
   assert.equal(manager.calls.update.length, 1)
   await dispose()
-  assert.equal(disposed, 4, 'all four routes dispose with the plugin effect')
+  assert.equal(disposed, 6, 'all six routes dispose with the plugin effect')
 })
 
 test('browser Client module is a self-contained DSH lazy factory with real slot registration, bilingual copy and theme-token-only styling', async () => {
@@ -462,12 +468,20 @@ test('browser Client module is a self-contained DSH lazy factory with real slot 
   assert.equal(exported._internals.GenericWorkflowSettings({ view: 'summary' }), null)
   const internals = exported._internals
   const base = defaultPluginConfig()
+  assert.deepEqual(JSON.parse(JSON.stringify(internals.normalizeClientConfig({ commandPolicy: { default: 'ask' } }).outputs)), base.outputs, 'rolling HMR tolerates a previous Host response without new sections')
+  assert.deepEqual(JSON.parse(JSON.stringify(internals.normalizeClientConfig(undefined))), base)
   const tr = key => key
   assert.equal(internals.draftProblem(base, tr), null)
   assert.equal(internals.draftProblem({ ...base, subagents: { ...base.subagents, maxCount: 5 } }, tr), 'validationCount')
   assert.equal(internals.draftProblem({ ...base, subagents: { ...base.subagents, maxConcurrency: 3 } }, tr), 'validationConcurrency')
   assert.equal(internals.draftProblem({ ...base, usage: { ...base.usage, budgetWarnTokens: 0 } }, tr), 'validationBudget')
   assert.equal(internals.draftProblem({ ...base, usage: { ...base.usage, budgetWarnTokens: 100 } }, tr), null)
+  assert.equal(internals.draftProblem(base, tr), null)
+  assert.equal(internals.draftProblem({ ...base, outputs: { ...base.outputs, root: '../escape' } }, tr), 'validationOutputsRoot')
+  assert.equal(internals.draftProblem({ ...base, outputs: { ...base.outputs, root: 'C:\\outside' } }, tr), 'validationOutputsRoot')
+  assert.equal(internals.draftProblem({ ...base, outputs: { ...base.outputs, root: '.generic-workflow/outputs' } }, tr), 'validationOutputsRoot')
+  assert.equal(internals.draftProblem({ ...base, outputs: { ...base.outputs, root: 'published', template: '{{unknown}}' } }, tr), 'validationOutputsTemplate')
+  assert.equal(internals.draftProblem({ ...base, outputs: { ...base.outputs, enabled: true, root: 'published', template: '{{workflow}}/{{date}}/{{runId}}', overwrite: 'version' } }, tr), null)
   assert.equal(internals.API, '/api/generic-workflow/ui')
   // Theme discipline: declarations may use only DSH alias tokens, no raw hex/rgb/hsl colors or third-party UI imports.
   assert.ok(code.includes('var(--dsw-alias-'))

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Generic Workflow",
-    "description": "Run trusted workspace recipes locally with one main agent step, optional bounded structured subagents (off by default), command guardrails, provider-usage observation and read-only help/lint/inspect. Its real Plugins-page settings persist guardrails, subagent caps and usage reminders to the DSH profile. Version/update status uses the public GitHub Release feed and native DSH registry hot updates; local links are never self-modified. Command steps remain trusted local code, not a sandbox.",
+    "description": "Run trusted workspace recipes locally with one main agent step, optional bounded structured subagents (off by default), command guardrails, provider-usage observation and read-only help/lint/inspect/outputs. Its real Plugins-page settings persist guardrails, subagent caps, usage reminders and final-output publishing to the DSH profile. View completed final files with bounded redacted previews, or publish redacted copies to a safe workspace-relative custom folder with error/version/replace collision policies; legacy runs stay in place. Version updates use the public GitHub Release feed and native DSH registry hot updates; local links are never self-modified. Command steps remain trusted local code, not a sandbox.",
     "detail": "docs/DETAIL.md"
   }
 }

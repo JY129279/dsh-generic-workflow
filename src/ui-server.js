@@ -6,6 +6,7 @@
 import { FlowError } from './errors.js'
 import { normalizePluginConfig, PLUGIN_NAME, PLUGIN_VERSION } from './config.js'
 import { UpdateService } from './updater.js'
+import { listCompletedOutputRecords, readCompletedOutput } from './engine.js'
 
 export const UI_API_BASE = '/api/generic-workflow/ui'
 export const UI_ROUTES = Object.freeze({
@@ -13,6 +14,8 @@ export const UI_ROUTES = Object.freeze({
   config: `${UI_API_BASE}/config`,
   checkUpdates: `${UI_API_BASE}/updates/check`,
   applyUpdate: `${UI_API_BASE}/updates/apply`,
+  outputs: `${UI_API_BASE}/outputs`,
+  outputContent: `${UI_API_BASE}/outputs/content`,
 })
 const MAX_JSON_BYTES = 16 * 1024
 
@@ -53,6 +56,24 @@ export function createUiBridge({ ctx, config, fetchImpl = globalThis.fetch, curr
     try { return typeof ctx?.get === 'function' ? ctx.get('pluginManager') : ctx?.pluginManager } catch { return undefined }
   })()
   const updates = new UpdateService({ manager, fetchImpl, currentVersion, timeoutMs })
+  const workspaceRegistry = (() => {
+    try { return typeof ctx?.get === 'function' ? ctx.get('workspaceRegistry') : ctx?.workspaceRegistry } catch { return undefined }
+  })()
+  const listWorkspaceChoices = () => {
+    if (!workspaceRegistry || typeof workspaceRegistry.list !== 'function') return []
+    try {
+      return workspaceRegistry.list()
+        .filter(item => typeof item?.id === 'string' && typeof item?.path === 'string')
+        .map(item => ({ id: item.id, title: String(item.title ?? item.id), path: item.path }))
+    } catch { return [] }
+  }
+  const resolveWorkspace = (workspaceId) => {
+    const choices = listWorkspaceChoices()
+    if (choices.length === 0) throw new FlowError('OUTPUT_WORKSPACE_UNAVAILABLE', 'DSH workspaceRegistry is unavailable or has no registered workspaces; open/register a workspace in DSH first')
+    const selected = workspaceId === undefined ? choices[0] : choices.find(item => item.id === workspaceId)
+    if (!selected) throw new FlowError('OUTPUT_WORKSPACE_UNKNOWN', `workspaceId "${String(workspaceId)}" is not a registered DSH workspace`)
+    return selected
+  }
 
   return {
     updates,
@@ -67,6 +88,7 @@ export function createUiBridge({ ctx, config, fetchImpl = globalThis.fetch, curr
           subagentLimits: { maxCount: [1, 4], maxConcurrency: [1, 2], mode: 'serial' },
         },
         update: await updates.snapshot(),
+        workspaces: listWorkspaceChoices(),
       }
     },
     async saveConfig(candidate) {
@@ -84,6 +106,7 @@ export function createUiBridge({ ctx, config, fetchImpl = globalThis.fetch, curr
           commandPolicy: normalized.commandPolicy,
           subagents: normalized.subagents,
           usage: normalized.usage,
+          outputs: normalized.outputs,
         }))
         currentConfig = normalized
         return { ok: true, status: 'saved', config: normalized, message: 'Saved to the DSH profile through configEditor. The plugin entry may restart/hot-reload to apply ordinary config fields.' }
@@ -113,6 +136,24 @@ export function createUiBridge({ ctx, config, fetchImpl = globalThis.fetch, curr
         return { ok: false, status: 'error', code: 'UPDATE_NOT_SUPPORTED', message: last.applyReason ?? 'Native update is not supported for this installation source; nothing was changed.' }
       }
       return updates.applyRegistryUpdate(last.latestVersion, { expectedCurrentVersion: last.currentVersion })
+    },
+    async listOutputs({ workspaceId, limit = 8 } = {}) {
+      try {
+        const workspace = resolveWorkspace(workspaceId)
+        const runs = await listCompletedOutputRecords({ workspace: workspace.path, limit })
+        return { ok: true, workspace: { id: workspace.id, title: workspace.title, path: workspace.path }, runs }
+      } catch (error) {
+        return errorPayload(error)
+      }
+    },
+    async readOutput({ workspaceId, runId, file, maxBytes = 8192 } = {}) {
+      try {
+        const workspace = resolveWorkspace(workspaceId)
+        const output = await readCompletedOutput({ workspace: workspace.path, runId, file, maxBytes })
+        return { ok: true, ...output }
+      } catch (error) {
+        return errorPayload(error)
+      }
     },
   }
 }
@@ -156,6 +197,19 @@ export function registerUiRoutes(uiCtx, { ctx, config, fetchImpl, currentVersion
       route(UI_ROUTES.applyUpdate, ['POST'], async (request) => {
         const body = await readJson(request)
         return json(await bridge.applyUpdate(body))
+      })
+      route(UI_ROUTES.outputs, ['GET'], async (request) => {
+        const params = new URL(request.url).searchParams
+        const rawLimit = params.get('limit')
+        const limit = rawLimit === null ? 8 : Number(rawLimit)
+        return json(await bridge.listOutputs({ workspaceId: params.get('workspaceId') ?? undefined, limit }))
+      })
+      route(UI_ROUTES.outputContent, ['GET'], async (request) => {
+        const params = new URL(request.url).searchParams
+        const rawMax = params.get('maxBytes')
+        const maxBytes = rawMax === null ? 8192 : Number(rawMax)
+        if (!Number.isInteger(maxBytes) || maxBytes < 256 || maxBytes > 32768) return json(errorPayload(new FlowError('INVALID_MAX_BYTES', 'maxBytes for output preview must be an integer from 256 to 32768')), 400)
+        return json(await bridge.readOutput({ workspaceId: params.get('workspaceId') ?? undefined, runId: params.get('runId') ?? undefined, file: params.get('file') ?? undefined, maxBytes }))
       })
     } catch (error) {
       for (const dispose of disposers) void Promise.resolve(dispose()).catch(() => {})

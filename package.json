@@ -54,7 +54,7 @@
   },
   "scripts": {
     "check": "node scripts/check.mjs",
-    "test": "node --test test/engine.test.mjs test/security-and-limits.test.mjs test/package-and-tool.test.mjs test/policy-observability.test.mjs test/cli.test.mjs test/subagent.test.mjs test/ui-update.test.mjs",
+    "test": "node --test test/engine.test.mjs test/security-and-limits.test.mjs test/package-and-tool.test.mjs test/policy-observability.test.mjs test/cli.test.mjs test/subagent.test.mjs test/ui-update.test.mjs test/outputs.test.mjs",
     "demo": "node examples/demo.mjs",
     "benchmark": "node bench/benchmark.mjs"
   },

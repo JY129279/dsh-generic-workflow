@@ -79,6 +79,37 @@ window.__ModuleLoader__.load({
       checkingStatus: '尚未检查',
       lastChecked: '上次检查',
       checkFailed: '检查更新失败，当前安装未改变。',
+      outputsTitle: '产物存放与发布',
+      outputsEnabled: '完成后发布最终文件到自定义位置',
+      outputsEnabledDesc: '默认关闭，保持旧行为。开启后仅在工作流 completed 时复制 render/write 最终文件（可用 final:false 排除中间文件）；运行目录中的状态文件保留。',
+      outputsRoot: '产物根目录（相对工作区）',
+      outputsTemplate: '目录命名模板',
+      outputsTemplateDesc: '支持 {{workflow}}、{{runId}}、{{date}}、{{time}}（UTC）；实际目录为“根目录/渲染结果”。默认 .generic-workflow/runs + {{runId}} 等于原运行目录，不复制。',
+      outputsOverwrite: '重名覆盖策略',
+      overwriteError: 'error · 已存在则失败',
+      overwriteReplace: 'replace · 覆盖同目录同名生成文件',
+      overwriteVersion: 'version · 自动追加 -2、-3…',
+      outputsHint: '根目录只能是工作区相对路径，拒绝绝对路径、../ 和符号链接越界；自定义位置不能在 .generic-workflow 内。发布副本会对声明的 secret 与常见凭证形状脱敏；原运行目录中的文件保持原行为。',
+      validationOutputsRoot: '产物根目录必须是非空的相对路径，且不能包含 ..、绝对路径或位于 .generic-workflow 内（默认旧位置除外）。',
+      validationOutputsTemplate: '命名模板必须是非空相对路径，只能使用 {{workflow}}、{{runId}}、{{date}}、{{time}}。',
+      filesTitle: '已完成文件',
+      filesDesc: '查看已登记工作区中已完成工作流的最终文件。只在完成并提交后出现；预览有界且已脱敏，不会把整个大文件灌入上下文。',
+      filesWorkspace: '工作区',
+      filesRefresh: '刷新',
+      filesLoading: '正在读取已完成文件…',
+      filesEmpty: '该工作区还没有已完成的工作流输出。完成一次工作流并提交后，这里会列出最终文件和发布位置。',
+      filesError: '读取已完成文件失败',
+      filesNoneSelected: '从左侧选择最终文件以查看有界预览。',
+      filesPreview: '预览',
+      filesPreviewing: '正在读取预览…',
+      filesRefreshFirst: '刷新列表',
+      filesMissing: '源文件已不在磁盘',
+      filesPublishedMissing: '发布副本缺失',
+      filesPublished: '发布位置',
+      filesDefault: '默认运行目录（未复制）',
+      filesTruncated: '预览已按字节上限截断；完整内容保留在上面显示的受控路径。',
+      filesGenerated: '生成时间',
+      filesSize: '大小',
     }
     const en = {
       title: 'Generic Workflow settings',
@@ -143,6 +174,37 @@ window.__ModuleLoader__.load({
       checkingStatus: 'Not checked yet',
       lastChecked: 'Last checked',
       checkFailed: 'Update check failed; the current installation was not changed.',
+      outputsTitle: 'Output location and publishing',
+      outputsEnabled: 'Publish final files to a custom location after completion',
+      outputsEnabledDesc: 'Off by default for backward compatibility. When on, only a completed run copies its final render/write files (mark intermediate files final:false); run state stays in the run directory.',
+      outputsRoot: 'Output root (workspace-relative)',
+      outputsTemplate: 'Directory naming template',
+      outputsTemplateDesc: 'Supports {{workflow}}, {{runId}}, {{date}}, {{time}} (UTC). The destination is root/rendered-template. The default .generic-workflow/runs + {{runId}} is the existing run directory, so no copy is made.',
+      outputsOverwrite: 'Collision policy',
+      overwriteError: 'error · fail if the directory exists',
+      overwriteReplace: 'replace · overwrite same-named generated files',
+      overwriteVersion: 'version · append -2, -3, …',
+      outputsHint: 'The root must be workspace-relative; absolute paths, ../ and symlink escapes are rejected. A custom root cannot be inside .generic-workflow. Published copies are redacted for declared secrets and common credential shapes; original run artifacts keep their existing behavior.',
+      validationOutputsRoot: 'Output root must be a non-empty relative path without .., absolute prefixes, or a custom location inside .generic-workflow.',
+      validationOutputsTemplate: 'Naming template must be a non-empty relative path using only {{workflow}}, {{runId}}, {{date}}, {{time}}.',
+      filesTitle: 'Completed files',
+      filesDesc: 'Final files from completed workflows in a registered workspace. They appear only after completion and submit; previews are bounded and redacted instead of loading whole large files into context.',
+      filesWorkspace: 'Workspace',
+      filesRefresh: 'Refresh',
+      filesLoading: 'Loading completed files…',
+      filesEmpty: 'This workspace has no completed workflow outputs yet. Finish a workflow and submit its answer; final files and publish locations will appear here.',
+      filesError: 'Could not load completed files',
+      filesNoneSelected: 'Choose a final file on the left to view a bounded preview.',
+      filesPreview: 'Preview',
+      filesPreviewing: 'Loading preview…',
+      filesRefreshFirst: 'Refresh list',
+      filesMissing: 'Source file is missing on disk',
+      filesPublishedMissing: 'Published copy missing',
+      filesPublished: 'Published at',
+      filesDefault: 'Default run directory (not copied)',
+      filesTruncated: 'The preview was truncated at the byte limit; the full content stays at the controlled path shown above.',
+      filesGenerated: 'Generated',
+      filesSize: 'Size',
     }
 
     const C = {
@@ -192,6 +254,25 @@ window.__ModuleLoader__.load({
       return JSON.parse(JSON.stringify(value))
     }
 
+    const DEFAULT_CONFIG = {
+      commandPolicy: { default: 'allow', dangerousRules: false },
+      subagents: { enabled: false, maxCount: 2, maxConcurrency: 1 },
+      usage: { observe: true, budgetWarnTokens: null },
+      outputs: { enabled: false, root: '.generic-workflow/runs', template: '{{runId}}', overwrite: 'error' },
+    }
+    // Rolling HMR can briefly pair a newer Client with an older Host response.
+    // Fill missing sections with the same compatibility defaults; never crash
+    // the bundle page or mark defaults dirty before the user changes a control.
+    function normalizeClientConfig(raw) {
+      const value = raw && typeof raw === 'object' ? raw : {}
+      return {
+        commandPolicy: { ...DEFAULT_CONFIG.commandPolicy, ...(value.commandPolicy && typeof value.commandPolicy === 'object' ? value.commandPolicy : {}) },
+        subagents: { ...DEFAULT_CONFIG.subagents, ...(value.subagents && typeof value.subagents === 'object' ? value.subagents : {}) },
+        usage: { ...DEFAULT_CONFIG.usage, ...(value.usage && typeof value.usage === 'object' ? value.usage : {}) },
+        outputs: { ...DEFAULT_CONFIG.outputs, ...(value.outputs && typeof value.outputs === 'object' ? value.outputs : {}) },
+      }
+    }
+
     async function api(path, options = {}) {
       const response = await fetch(API + path, {
         method: options.method ?? 'GET',
@@ -221,6 +302,13 @@ window.__ModuleLoader__.load({
       if (!Number.isInteger(draft.subagents.maxConcurrency) || draft.subagents.maxConcurrency < 1 || draft.subagents.maxConcurrency > 2) return t('validationConcurrency')
       const budget = draft.usage.budgetWarnTokens
       if (budget !== null && (!Number.isInteger(budget) || budget < 1 || budget > 100000000)) return t('validationBudget')
+      const root = String(draft.outputs?.root ?? '').trim().replaceAll('\\', '/')
+      const template = String(draft.outputs?.template ?? '').trim().replaceAll('\\', '/')
+      if (!root || !template || root.startsWith('/') || /^[A-Za-z]:/.test(root) || root.split('/').includes('..') || template.startsWith('/') || /^[A-Za-z]:/.test(template) || template.split('/').includes('..')) return t('validationOutputsRoot')
+      const legacy = root === '.generic-workflow/runs' && template === '{{runId}}'
+      if (!legacy && (root === '.generic-workflow' || root.startsWith('.generic-workflow/'))) return t('validationOutputsRoot')
+      const tokens = [...template.matchAll(/\{\{\s*([^{}]*?)\s*\}\}/g)].map(match => match[1])
+      if (tokens.some(token => !['workflow', 'runId', 'date', 'time'].includes(token)) || template.replace(/\{\{\s*([^{}]*?)\s*\}\}/g, '').match(/[{}]/)) return t('validationOutputsTemplate')
       return null
     }
 
@@ -251,23 +339,41 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState(null)
       const [update, setUpdate] = useState(null)
       const [updateResult, setUpdateResult] = useState(null)
+      const [outputsView, setOutputsView] = useState({ loading: false, loaded: false, error: null, workspace: null, runs: [] })
+      const [outputWorkspaceId, setOutputWorkspaceId] = useState('')
+      const [preview, setPreview] = useState(null)
       const mounted = useRef(true)
       useEffect(() => {
         mounted.current = true
         return () => { mounted.current = false }
+      }, [])
+      const loadOutputs = useCallback(async (workspaceId) => {
+        setOutputsView(previous => ({ ...previous, loading: true, error: null }))
+        setPreview(null)
+        try {
+          const query = `?limit=8${workspaceId ? `&workspaceId=${encodeURIComponent(workspaceId)}` : ''}`
+          const value = await api(`/outputs${query}`)
+          if (!mounted.current) return
+          setOutputsView({ loading: false, loaded: true, error: null, workspace: value.workspace, runs: value.runs })
+          setOutputWorkspaceId(value.workspace?.id ?? '')
+        } catch (error) {
+          if (mounted.current) setOutputsView(previous => ({ ...previous, loading: false, loaded: true, error: error?.message ?? String(error) }))
+        }
       }, [])
       const load = useCallback(async () => {
         setLoadError(null)
         try {
           const value = await api('/state')
           if (!mounted.current) return
-          setState(value)
-          setDraft(clone(value.config))
+          const normalized = normalizeClientConfig(value.config)
+          setState({ ...value, config: normalized })
+          setDraft(clone(normalized))
           setUpdate(value.update ?? null)
+          void loadOutputs(value.workspaces?.[0]?.id ?? '')
         } catch (error) {
           if (mounted.current) setLoadError(error?.message ?? String(error))
         }
-      }, [])
+      }, [loadOutputs])
       useEffect(() => { void load() }, [load])
       if (props?.view === 'summary') return null
       if (!state || !draft) {
@@ -281,6 +387,17 @@ window.__ModuleLoader__.load({
       const setCommand = patch => setDraft({ ...draft, commandPolicy: { ...draft.commandPolicy, ...patch } })
       const setSubagents = patch => setDraft({ ...draft, subagents: { ...draft.subagents, ...patch } })
       const setUsage = patch => setDraft({ ...draft, usage: { ...draft.usage, ...patch } })
+      const setOutputs = patch => setDraft({ ...draft, outputs: { ...draft.outputs, ...patch } })
+      const previewOutput = async (runId, file) => {
+        const key = `${runId}\u0000${file}`
+        setPreview({ key, loading: true, error: null, data: null })
+        try {
+          const value = await api(`/outputs/content?workspaceId=${encodeURIComponent(outputWorkspaceId)}&runId=${encodeURIComponent(runId)}&file=${encodeURIComponent(file)}&maxBytes=8192`)
+          if (mounted.current) setPreview({ key, loading: false, error: null, data: value })
+        } catch (error) {
+          if (mounted.current) setPreview({ key, loading: false, error: error?.message ?? String(error), data: null })
+        }
+      }
       const save = async () => {
         if (problem || busy) return
         setBusy('save')
@@ -288,8 +405,9 @@ window.__ModuleLoader__.load({
         try {
           const value = await api('/config', { method: 'POST', body: { config: draft } })
           if (!mounted.current) return
-          setState(previous => ({ ...previous, config: value.config }))
-          setDraft(clone(value.config))
+          const normalized = normalizeClientConfig(value.config)
+          setState(previous => ({ ...previous, config: normalized }))
+          setDraft(clone(normalized))
           setNotice({ kind: 'success', text: tr('saved') })
         } catch (error) {
           if (mounted.current) setNotice({ kind: 'error', text: `${tr('saveFailed')}: ${error?.message ?? error}` })
@@ -338,8 +456,9 @@ window.__ModuleLoader__.load({
           }
           if (!mounted.current) return
           if (recovered) {
-            setState(recovered)
-            setDraft(clone(recovered.config))
+            const normalized = normalizeClientConfig(recovered.config)
+            setState({ ...recovered, config: normalized })
+            setDraft(clone(normalized))
             setUpdate(recovered.update ?? null)
             setUpdateResult({ ok: true, status: 'reconnected', message: `${tr('applyReconnect')} ${tr('installed')}: ${recovered?.meta?.version ?? '?'}` })
           } else {
@@ -402,6 +521,22 @@ window.__ModuleLoader__.load({
             h('div', { style: styles.rowStack }, h('label', { htmlFor: 'gw-budget', style: styles.label }, tr('usageBudget')), h('span', { style: styles.desc }, tr('usageBudgetDesc'))),
             h('input', { id: 'gw-budget', type: 'number', min: 1, step: 1, placeholder: '—', style: styles.input, value: draft.usage.budgetWarnTokens === null ? '' : draft.usage.budgetWarnTokens, onChange: event => setUsage({ budgetWarnTokens: numberValue(event.target.value, true) }) }))),
 
+        h(Card, { title: tr('outputsTitle'), description: null },
+          h('div', { style: styles.row },
+            h('div', { style: styles.rowStack }, h('span', { style: styles.label }, tr('outputsEnabled')), h('span', { style: styles.desc }, tr('outputsEnabledDesc'))),
+            h(Toggle, { checked: draft.outputs.enabled, onChange: value => setOutputs({ enabled: value }), label: tr('outputsEnabled') })),
+          h('div', { style: styles.row },
+            h('div', { style: styles.rowStack }, h('label', { htmlFor: 'gw-output-root', style: styles.label }, tr('outputsRoot'))),
+            h('input', { id: 'gw-output-root', type: 'text', spellCheck: false, placeholder: '.generic-workflow/runs', style: { ...styles.select, minWidth: 300 }, value: draft.outputs.root, onChange: event => setOutputs({ root: event.target.value }) })),
+          h('div', { style: styles.row },
+            h('div', { style: styles.rowStack }, h('label', { htmlFor: 'gw-output-template', style: styles.label }, tr('outputsTemplate')), h('span', { style: styles.desc }, tr('outputsTemplateDesc'))),
+            h('input', { id: 'gw-output-template', type: 'text', spellCheck: false, placeholder: '{{runId}}', style: { ...styles.select, minWidth: 300 }, value: draft.outputs.template, onChange: event => setOutputs({ template: event.target.value }) })),
+          h('div', { style: styles.row },
+            h('div', { style: styles.rowStack }, h('label', { htmlFor: 'gw-output-overwrite', style: styles.label }, tr('outputsOverwrite'))),
+            h('select', { id: 'gw-output-overwrite', style: styles.select, value: draft.outputs.overwrite, onChange: event => setOutputs({ overwrite: event.target.value }) },
+              ...['error', 'replace', 'version'].map(value => h('option', { key: value, value }, tr(value === 'error' ? 'overwriteError' : value === 'replace' ? 'overwriteReplace' : 'overwriteVersion'))))),
+          h('div', { style: styles.hint }, tr('outputsHint'))),
+
         problem ? h('div', { role: 'alert', style: { ...styles.notice, ...styles.error } }, problem) : null,
         h('div', { style: styles.actions },
           h('button', { type: 'button', style: { ...styles.primaryButton, ...((!dirty || Boolean(problem) || busy) ? styles.disabled : {}) }, disabled: !dirty || Boolean(problem) || Boolean(busy), onClick: () => { void save() } }, busy === 'save' ? tr('saving') : tr('save')),
@@ -421,7 +556,53 @@ window.__ModuleLoader__.load({
           h('div', { style: styles.actions },
             h('button', { type: 'button', style: { ...styles.button, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void checkUpdates() } }, busy === 'check' ? tr('checking') : tr('check')),
             check?.status === 'available' && check.canApply ? h('button', { type: 'button', style: { ...styles.primaryButton, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void applyUpdate() } }, busy === 'apply' ? tr('applying') : tr('apply')) : null),
-          updateResult ? h('div', { role: updateResult.ok ? 'status' : 'alert', style: { ...styles.notice, ...(updateResult.ok ? styles.success : styles.error) } }, updateResult.ok ? `${updateResult.message ?? tr('applyDone')}${updateResult.from ? ` (${updateResult.from} → ${updateResult.to})` : ''}` : (updateResult.message ?? updateResult.error?.message ?? 'Update failed.')) : null)
+          updateResult ? h('div', { role: updateResult.ok ? 'status' : 'alert', style: { ...styles.notice, ...(updateResult.ok ? styles.success : styles.error) } }, updateResult.ok ? `${updateResult.message ?? tr('applyDone')}${updateResult.from ? ` (${updateResult.from} → ${updateResult.to})` : ''}` : (updateResult.message ?? updateResult.error?.message ?? 'Update failed.')) : null),
+
+        h(Card, { title: tr('filesTitle'), description: tr('filesDesc') },
+          state.workspaces?.length > 0 ? h('div', { style: styles.row },
+            h('label', { htmlFor: 'gw-files-workspace', style: styles.label }, tr('filesWorkspace')),
+            h('select', {
+              id: 'gw-files-workspace', style: styles.select, disabled: outputsView.loading,
+              value: outputWorkspaceId || state.workspaces[0].id,
+              onChange: event => { const id = event.target.value; setOutputWorkspaceId(id); void loadOutputs(id) },
+            }, ...state.workspaces.map(workspace => h('option', { key: workspace.id, value: workspace.id }, `${workspace.title} — ${workspace.path}`)))) : null,
+          h('div', { style: styles.actions },
+            h('button', { type: 'button', style: { ...styles.button, ...(outputsView.loading ? styles.disabled : {}) }, disabled: outputsView.loading, onClick: () => { void loadOutputs(outputWorkspaceId) } }, outputsView.loading ? tr('filesLoading') : tr('filesRefresh'))),
+          outputsView.error ? h('div', { role: 'alert', style: { ...styles.notice, ...styles.error } }, `${tr('filesError')}: ${outputsView.error}`) : null,
+          outputsView.loading ? h('div', { role: 'status', style: styles.desc }, tr('filesLoading')) : null,
+          outputsView.loaded && !outputsView.error && outputsView.runs.length === 0
+            ? h('div', { role: 'status', style: styles.notice }, tr('filesEmpty')) : null,
+          outputsView.loaded && !outputsView.error && outputsView.runs.length > 0
+            ? h('div', { style: { display: 'grid', gap: 10 } }, ...outputsView.runs.map(run => h('div', { key: run.runId, style: { borderTop: `1px solid ${C.border}`, paddingTop: 10, display: 'grid', gap: 7 } },
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
+                h('strong', { style: styles.label }, run.workflow),
+                h('span', { style: styles.badge }, run.runId),
+                h('span', { style: styles.desc }, `${tr('filesGenerated')}: ${run.completedAt} · ${tr('filesSize')}: ${run.outputs.finalFiles.length} file(s)`)),
+              h('div', { style: styles.desc }, `${run.outputs.published.status === 'same-as-run' ? tr('filesDefault') : tr('filesPublished')}: ${run.outputs.published.directory ?? '—'} · source=${run.outputs.policy?.source ?? 'unknown'}`),
+              ...run.outputs.finalFiles.map(file => {
+                const key = `${run.runId}\u0000${file.path}`
+                const active = preview?.key === key
+                return h('div', { key: file.path, style: styles.row },
+                  h('div', { style: { ...styles.rowStack, minWidth: 0 } },
+                    h('code', { style: styles.code }, file.publishedPath ?? file.runPath),
+                    h('span', { style: { ...styles.desc, ...(file.exists === false ? styles.error : {}) } },
+                      `${file.path} · ${file.bytes} bytes · ${file.generatedAt}${file.exists === false ? ` · ${tr('filesMissing')}` : ''}${run.outputs.published.status === 'published' && file.publishedExists === false ? ` · ${tr('filesPublishedMissing')}` : ''}`)),
+                  h('button', {
+                    type: 'button', disabled: file.exists === false || (active && preview?.loading),
+                    style: { ...styles.button, ...(file.exists === false ? styles.disabled : {}) },
+                    onClick: () => { void previewOutput(run.runId, file.path) },
+                  }, active && preview?.loading ? tr('filesPreviewing') : tr('filesPreview')))
+              })))) : null,
+          preview?.loading ? h('div', { role: 'status', style: styles.desc }, tr('filesPreviewing')) : null,
+          preview?.error ? h('div', { role: 'alert', style: { ...styles.notice, ...styles.error } }, preview.error) : null,
+          preview?.data ? h('div', { style: { border: `1px solid ${C.borderStrong}`, borderRadius: 10, padding: 12, display: 'grid', gap: 8, background: C.inset } },
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' } },
+              h('strong', { style: styles.label }, preview.data.file),
+              h('span', { style: styles.badge }, `${preview.data.sizeBytes} bytes`),
+              h('span', { style: styles.badge }, `${tr('filesGenerated')}: ${preview.data.generatedAt}`)),
+            h('code', { style: styles.code }, preview.data.publishedPath),
+            h('pre', { style: { ...styles.pre, maxHeight: 360, color: C.primary, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 12 } }, preview.data.preview),
+            preview.data.truncated ? h('div', { role: 'status', style: { ...styles.hint, color: C.warn } }, tr('filesTruncated')) : null) : null)
       )
     }
 
@@ -435,7 +616,7 @@ window.__ModuleLoader__.load({
         }, GenericWorkflowSettings)), 'generic-workflow.settings-slot')
       },
       // Exported only for static/unit inspection by the package's tests.
-      _internals: { NS, API, zh, en, draftProblem, GenericWorkflowSettings },
+      _internals: { NS, API, zh, en, draftProblem, normalizeClientConfig, DEFAULT_CONFIG, GenericWorkflowSettings },
     }
   },
 })

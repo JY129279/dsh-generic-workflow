@@ -3,6 +3,7 @@ import path from 'node:path'
 import { FlowError } from './errors.js'
 import { validateRelative } from './paths.js'
 import { SUBAGENT_MAX_COUNT_LIMIT, SUBAGENT_MAX_CONCURRENCY_LIMIT } from './config.js'
+import { normalizeOutputSettings } from './outputs.js'
 
 export const WORKFLOW_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
 export const STEP_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/
@@ -151,19 +152,22 @@ function validateStep(raw, index) {
       }
     }
     case 'render': {
-      allowedKeys(raw, ['id', 'type', 'template', 'to'], `steps[${index}]`)
+      allowedKeys(raw, ['id', 'type', 'template', 'to', 'final'], `steps[${index}]`)
       const id = validateStepBase(raw, index, new Set())
+      if (raw.final !== undefined && typeof raw.final !== 'boolean') throw invalid(`steps.${id}.final must be boolean`)
       return {
         id, type,
         template: validateTemplatePath(raw.template, `steps.${id}.template`),
         to: validateOutputPath(raw.to, `steps.${id}.to`),
+        ...(raw.final !== undefined ? { final: raw.final } : {}),
       }
     }
     case 'write': {
-      allowedKeys(raw, ['id', 'type', 'to', 'content'], `steps[${index}]`)
+      allowedKeys(raw, ['id', 'type', 'to', 'content', 'final'], `steps[${index}]`)
       const id = validateStepBase(raw, index, new Set())
       if (typeof raw.content !== 'string') throw invalid(`steps.${id}.content must be a string template`)
-      return { id, type, to: validateOutputPath(raw.to, `steps.${id}.to`), content: raw.content }
+      if (raw.final !== undefined && typeof raw.final !== 'boolean') throw invalid(`steps.${id}.final must be boolean`)
+      return { id, type, to: validateOutputPath(raw.to, `steps.${id}.to`), content: raw.content, ...(raw.final !== undefined ? { final: raw.final } : {}) }
     }
     case 'command': {
       allowedKeys(raw, ['id', 'type', 'command', 'args', 'cwd', 'timeoutMs', 'policy'], `steps[${index}]`)
@@ -224,7 +228,7 @@ function validateStep(raw, index) {
  * fields are errors so recipe typos fail before any command runs.
  */
 export function normalizeWorkflow(raw, { expectedName } = {}) {
-  allowedKeys(raw, ['name', 'version', 'description', 'inputs', 'commandPolicy', 'subagents', 'steps'], 'workflow')
+  allowedKeys(raw, ['name', 'version', 'description', 'inputs', 'commandPolicy', 'subagents', 'outputs', 'steps'], 'workflow')
   if (typeof raw.name !== 'string' || !WORKFLOW_NAME.test(raw.name)) throw invalid(`workflow name must match ${WORKFLOW_NAME}`)
   if (expectedName !== undefined && raw.name !== expectedName) {
     throw invalid(`workflow name "${raw.name}" does not match file name "${expectedName}"`)
@@ -268,6 +272,7 @@ export function normalizeWorkflow(raw, { expectedName } = {}) {
     inputs: validateInputsDefinition(raw.inputs),
     commandPolicy: validateCommandPolicy(raw.commandPolicy),
     ...(subagents !== undefined ? { subagents } : {}),
+    ...(raw.outputs !== undefined ? { outputs: normalizeOutputSettings(raw.outputs, { label: 'outputs' }) } : {}),
     steps,
   }
 }

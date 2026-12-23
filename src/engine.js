@@ -23,6 +23,7 @@ import {
 } from './workflow.js'
 import { approvalFingerprint, evaluateCommandPolicy, isRememberedApproval, rememberApproval } from './policy.js'
 import { normalizePluginConfig } from './config.js'
+import { DEFAULT_OUTPUT_ROOT, DEFAULT_OUTPUT_TEMPLATE, publishFinalOutputs, renderOutputTemplate } from './outputs.js'
 
 export const DEFAULT_MAX_BYTES = 4096
 export const MIN_MAX_BYTES = 256
@@ -314,6 +315,11 @@ function initialState(runId, loaded, inputs) {
       mode: 'serial',
       startedCount: 0,
       results: {},
+    },
+    outputs: {
+      finalFiles: [],
+      policy: null,
+      published: { status: 'pending' },
     },
   }
 }
@@ -1024,6 +1030,82 @@ export function agentUsageSummary(state) {
   return `agentUsage: reported total=${usage.totalTokens} uncachedInput=${u.uncachedInputTokens} output=${u.outputTokens} cacheRead=${u.cacheReadTokens} cacheWrite=${u.cacheWriteTokens} source=${source} attribution=session-delta${budgetNotice}`
 }
 
+function completionOutputPolicy(workflow, pluginConfig) {
+  if (workflow.outputs !== undefined) return { source: 'recipe', root: workflow.outputs.root, template: workflow.outputs.template, overwrite: workflow.outputs.overwrite }
+  if (pluginConfig?.outputs?.enabled === true) return { source: 'plugin', root: pluginConfig.outputs.root, template: pluginConfig.outputs.template, overwrite: pluginConfig.outputs.overwrite }
+  return { source: 'legacy-default', root: DEFAULT_OUTPUT_ROOT, template: DEFAULT_OUTPUT_TEMPLATE, overwrite: 'error' }
+}
+
+async function collectFinalFiles(state, workflow, runDir, completedAt) {
+  const finalFiles = []
+  for (const definition of workflow.steps) {
+    if (definition.type !== 'render' && definition.type !== 'write') continue
+    if (definition.final === false) continue
+    const record = state.steps.find(step => step.id === definition.id)
+    if (!record || record.status !== 'completed' || !record.outputRel) continue
+    const located = await realExistingInside(runDir, record.outputRel, `final output ${definition.id}`)
+    const stat = await fs.stat(located.absolute)
+    if (!stat.isFile()) continue
+    finalFiles.push({
+      id: definition.id,
+      type: definition.type,
+      path: record.outputRel,
+      bytes: stat.size,
+      generatedAt: record.finishedAt ?? completedAt,
+      runPath: `${RUNS_REL}/${state.runId}/${record.outputRel}`,
+      workspacePath: `${RUNS_REL}/${state.runId}/${record.outputRel}`,
+    })
+  }
+  if (finalFiles.length === 0 && state.agent?.submitted) {
+    const located = await realExistingInside(runDir, 'agent-result.md', 'agent final result')
+    const stat = await fs.stat(located.absolute)
+    if (stat.isFile()) {
+      finalFiles.push({
+        id: state.agent.stepId,
+        type: 'agent',
+        path: 'agent-result.md',
+        bytes: stat.size,
+        generatedAt: state.agent.submittedAt ?? completedAt,
+        runPath: `${RUNS_REL}/${state.runId}/agent-result.md`,
+        workspacePath: `${RUNS_REL}/${state.runId}/agent-result.md`,
+      })
+    }
+  }
+  return finalFiles
+}
+
+/**
+ * Record final deliverables and optionally publish redacted copies. A publish
+ * error makes the run retryable as a whole outputs operation, while every
+ * completed local/agent step stays completed.
+ */
+async function finalizeCompletionOutputs(state, workflow, runDir, workspace, pluginConfig, secrets) {
+  const completedAt = state.completedAt ?? now()
+  state.completedAt = completedAt
+  const policy = completionOutputPolicy(workflow, pluginConfig)
+  const finalFiles = await collectFinalFiles(state, workflow, runDir, completedAt)
+  state.outputs = {
+    finalFiles,
+    policy: { ...policy, renderedDirectory: renderOutputTemplate(policy.template, { workflow: workflow.name, runId: state.runId, completedAt }) },
+    published: { status: 'pending' },
+  }
+  try {
+    const published = await publishFinalOutputs({ workspace, runDir, runId: state.runId, workflow: workflow.name, completedAt, finalFiles, policy, secrets })
+    state.outputs.published = published
+    const targetByPath = new Map(published.files.map(item => [item.path, item.targetPath]))
+    for (const file of finalFiles) file.publishedPath = targetByPath.get(file.path) ?? file.runPath
+    state.status = 'completed'
+    state.error = null
+    return true
+  } catch (error) {
+    const info = cleanError(error, secrets)
+    state.outputs.published = { status: 'failed', completedAt, directory: null, files: [], error: info }
+    state.status = 'failed'
+    state.error = { ...info, stepId: 'outputs', retryable: true }
+    return false
+  }
+}
+
 async function advance(state, loaded, workflowDir, runDir, workspace, secrets, signal, runtime = {}) {
   const { workflow } = loaded
   const contextBase = { state, workflow, workflowDir, runDir, workspace, secrets, signal, runtime }
@@ -1093,6 +1175,7 @@ async function advance(state, loaded, workflowDir, runDir, workspace, secrets, s
   }
   state.status = 'completed'
   state.completedAt = now()
+  await finalizeCompletionOutputs(state, workflow, runDir, workspace, runtime.pluginConfig ?? normalizePluginConfig(undefined), secrets)
   await writeState(runDir, state)
   return state
 }
@@ -1370,7 +1453,25 @@ export async function retryRun(options = {}) {
       return finishCall(state, runDir, workspace, maxBytes, 'retry', 'retry ignored because the run is not failed')
     }
     const failedIndex = state.steps.findIndex((step) => step.status === 'failed')
-    if (failedIndex < 0) throw new FlowError('STATE_CORRUPT', 'failed run has no failed step to retry')
+    const publishOnly = failedIndex < 0 && state.error?.stepId === 'outputs' && state.steps.every(step => step.status === 'completed')
+    if (failedIndex < 0 && !publishOnly) throw new FlowError('STATE_CORRUPT', 'failed run has no failed step to retry')
+    const snapshot = await readRunText(runDir, 'workflow.json', 'workflow snapshot')
+    let parsed
+    try {
+      parsed = JSON.parse(snapshot)
+    } catch {
+      throw new FlowError('STATE_CORRUPT', 'workflow snapshot is not valid JSON')
+    }
+    const workflow = normalizeWorkflow(parsed, { expectedName: state.workflow })
+    const secrets = secretsFor(workflow, state)
+    if (publishOnly) {
+      state.status = 'running'
+      state.error = null
+      await writeState(runDir, state)
+      await finalizeCompletionOutputs(state, workflow, runDir, workspace, pluginConfig, secrets)
+      await writeState(runDir, state)
+      return finishCall(state, runDir, workspace, maxBytes, 'retry')
+    }
     const record = state.steps[failedIndex]
     record.status = 'pending'
     delete record.error
@@ -1380,17 +1481,9 @@ export async function retryRun(options = {}) {
     state.status = 'running'
     delete state.completedAt
     await writeState(runDir, state)
-    const snapshot = await readRunText(runDir, 'workflow.json', 'workflow snapshot')
-    let parsed
-    try {
-      parsed = JSON.parse(snapshot)
-    } catch {
-      throw new FlowError('STATE_CORRUPT', 'workflow snapshot is not valid JSON')
-    }
-    const workflow = normalizeWorkflow(parsed, { expectedName: state.workflow })
     const workflowDir = path.join(workspace, '.generic-workflow', 'workflows')
     if (state.agent.submitted && state.agent.usage?.status === 'measuring') await finalizeAgentUsage(state, options)
-    await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secretsFor(workflow, state), options.signal, { ...options, pluginConfig })
+    await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secrets, options.signal, { ...options, pluginConfig })
     return finishCall(state, runDir, workspace, maxBytes, 'retry')
   })
 }
@@ -1546,6 +1639,229 @@ export async function inspectRunTrace({ workspace: workspaceInput, runId, maxByt
   const joined = lines.join('\n')
   const bounded = truncateUtf8(joined, maxBytes, { fullAt: `${RUNS_REL}/${state.runId}/state.json` })
   return { status: 'ok', text: bounded.text, truncated: bounded.truncated }
+}
+
+async function workflowSnapshotFor(runDir, state) {
+  let parsed
+  try {
+    parsed = JSON.parse(await readRunText(runDir, 'workflow.json', 'workflow snapshot'))
+  } catch (error) {
+    if (error instanceof FlowError) throw error
+    throw new FlowError('STATE_CORRUPT', 'workflow snapshot is not valid JSON')
+  }
+  return normalizeWorkflow(parsed, { expectedName: state.workflow })
+}
+
+async function outputsForCompletedState(state, workflow, runDir, workspace) {
+  const runRelative = `${RUNS_REL}/${state.runId}`
+  const completedAt = state.completedAt ?? state.updatedAt
+  if (!state.outputs || !Array.isArray(state.outputs.finalFiles)) {
+    // v0.2/v0.3-before-outputs durable state: derive the same final-file view
+    // that completion preview used, without modifying old state.
+    const finalFiles = await collectFinalFiles(state, workflow, runDir, completedAt)
+    return {
+      finalFiles: finalFiles.map(file => ({ ...file, publishedPath: file.runPath })),
+      policy: { source: 'legacy-default', root: DEFAULT_OUTPUT_ROOT, template: DEFAULT_OUTPUT_TEMPLATE, overwrite: 'error', renderedDirectory: state.runId },
+      published: { status: 'same-as-run', directory: runRelative, completedAt, overwrite: 'error', files: finalFiles.map(file => ({ path: file.path, bytes: file.bytes, targetPath: file.runPath, originalBytes: file.bytes, redacted: false })) },
+    }
+  }
+  const outputs = state.outputs
+  const files = []
+  for (const file of outputs.finalFiles ?? []) {
+    let exists = false
+    try {
+      const located = await realExistingInside(runDir, file.path, `final output ${file.path}`)
+      exists = (await fs.stat(located.absolute)).isFile()
+    } catch { exists = false }
+    let publishedExists = false
+    const publishedPath = file.publishedPath ?? file.runPath
+    if (outputs.published?.status === 'published') {
+      try {
+        const located = await realExistingInside(workspace, publishedPath, `published output ${file.path}`)
+        publishedExists = (await fs.stat(located.absolute)).isFile()
+      } catch { publishedExists = false }
+    } else if (outputs.published?.status === 'same-as-run') {
+      publishedExists = exists
+    }
+    files.push({ ...file, publishedPath, exists, publishedExists })
+  }
+  return { ...outputs, finalFiles: files }
+}
+
+async function completedOutputRecord(workspace, runDir, state) {
+  if (state.status !== 'completed') throw new FlowError('RUN_NOT_COMPLETED', `run ${state.runId} is not completed (status=${state.status}); outputs are available after completion`)
+  const workflow = await workflowSnapshotFor(runDir, state)
+  const outputs = await outputsForCompletedState(state, workflow, runDir, workspace)
+  return { runId: state.runId, workflow: state.workflow, status: state.status, completedAt: state.completedAt ?? null, updatedAt: state.updatedAt, outputs }
+}
+
+/** Internal/API read face: recent completed runs with final-file metadata and publish status. */
+export async function listCompletedOutputRecords({ workspace: workspaceInput, limit = 8 } = {}) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new FlowError('INVALID_LIMIT', 'limit must be an integer from 1 to 20')
+  const workspace = await prepareWorkspace(workspaceInput)
+  let located
+  try {
+    located = await realExistingInside(workspace, RUNS_REL, 'runs directory')
+  } catch (error) {
+    if (error instanceof FlowError && error.code === 'PATH_NOT_FOUND') return []
+    throw error
+  }
+  const entries = await fs.readdir(located.absolute, { withFileTypes: true })
+  const records = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !RUN_ID.test(entry.name)) continue
+    const runDir = path.join(located.absolute, entry.name)
+    let state
+    try { state = await readState(runDir) } catch { continue }
+    if (state.status !== 'completed' || state.workflow === undefined) continue
+    try { records.push(await completedOutputRecord(workspace, runDir, state)) } catch { /* skip corrupt/foreign incomplete entries in the list */ }
+  }
+  records.sort((a, b) => String(b.completedAt ?? '').localeCompare(String(a.completedAt ?? '')) || b.runId.localeCompare(a.runId))
+  return records.slice(0, limit)
+}
+
+/** Internal/API read face: metadata and final files of one completed run. */
+export async function getCompletedOutputRecord({ workspace: workspaceInput, runId } = {}) {
+  const workspace = await prepareWorkspace(workspaceInput)
+  const runDir = await existingRunDir(workspace, runId)
+  const state = await readState(runDir)
+  return completedOutputRecord(workspace, runDir, state)
+}
+
+/**
+ * Read one explicitly listed final file from a completed run. There is no
+ * arbitrary workspace file parameter: only paths in that run's finalFiles can
+ * be opened, always through realpath containment under its run directory.
+ */
+export async function readCompletedOutput({ workspace: workspaceInput, runId, file, maxBytes: maxBytesInput } = {}) {
+  const maxBytes = normalizeMaxBytes(maxBytesInput, 8192)
+  const workspace = await prepareWorkspace(workspaceInput)
+  const runDir = await existingRunDir(workspace, runId)
+  const state = await readState(runDir)
+  const record = await completedOutputRecord(workspace, runDir, state)
+  if (typeof file !== 'string' || file.length === 0) throw new FlowError('OUTPUT_FILE_REQUIRED', 'file must name one of the final files listed by outputs')
+  const meta = record.outputs.finalFiles.find(item => item.path === file)
+  const publishedRequest = file.startsWith('published:')
+  const publishedKey = publishedRequest ? file.slice('published:'.length) : null
+  const publishedMeta = publishedRequest ? record.outputs.published.files?.find(item => item.path === publishedKey) : null
+  if (publishedRequest && !publishedMeta) {
+    throw new FlowError('OUTPUT_NOT_FOUND', `"${file}" is not a published output of run ${runId}; publishStatus=${record.outputs.published.status}`)
+  }
+  if (!publishedRequest && !meta) throw new FlowError('OUTPUT_NOT_FOUND', `"${file}" is not a listed final output of run ${runId}; use action outputs with this runId to see final files`)
+  const workspaceRelativeSource = publishedRequest ? publishedMeta.targetPath : meta.runPath
+  let source
+  try {
+    source = publishedRequest
+      ? await realExistingInside(workspace, workspaceRelativeSource, `published output ${publishedKey}`)
+      : await realExistingInside(runDir, meta.path, `final output ${meta.path}`)
+  } catch (error) {
+    if (error instanceof FlowError && ['PATH_NOT_FOUND', 'PATH_ESCAPE'].includes(error.code)) {
+      throw new FlowError(error.code === 'PATH_ESCAPE' ? 'PATH_ESCAPE' : 'OUTPUT_FILE_MISSING', `final output "${file}" is no longer available at ${workspaceRelativeSource}`)
+    }
+    throw error
+  }
+  if (!publishedRequest && meta.exists === false) throw new FlowError('OUTPUT_FILE_MISSING', `final output "${file}" no longer exists at ${meta.runPath}`)
+  const stat = await fs.stat(source.absolute)
+  if (!stat.isFile()) throw new FlowError('OUTPUT_FILE_MISSING', `final output "${file}" is not a regular file`)
+  const workflow = await workflowSnapshotFor(runDir, state)
+  const secrets = secretsFor(workflow, state)
+  const raw = await fs.readFile(source.absolute, 'utf8')
+  const safe = redactText(raw, secrets)
+  const fullAt = workspaceRelativeSource
+  const publishedDisplay = publishedRequest ? workspaceRelativeSource : (meta.publishedPath ?? meta.runPath)
+  const boundedPreview = truncateUtf8(safe, maxBytes, { fullAt })
+  const originalPath = publishedRequest ? publishedMeta.path : meta.path
+  const header = [
+    'status: ok',
+    `runId: ${runId}`,
+    `workflow: ${record.workflow}`,
+    `runStatus: completed`,
+    `completedAt: ${record.completedAt}`,
+    `file: ${publishedRequest ? `published:${originalPath}` : meta.path}`,
+    ...(publishedRequest ? [`originalFile: ${originalPath}`] : []),
+    `generatedAt: ${publishedRequest ? record.outputs.published.completedAt : meta.generatedAt}`,
+    `sizeBytes: ${stat.size}`,
+    `publishedStatus: ${record.outputs.published.status}`,
+    `publishedPath: ${publishedDisplay}`,
+    '---',
+    '',
+  ].join('\n')
+  return {
+    ok: true, runId, workflow: record.workflow, runStatus: 'completed', completedAt: record.completedAt,
+    file: publishedRequest ? `published:${originalPath}` : meta.path, originalFile: originalPath,
+    generatedAt: publishedRequest ? record.outputs.published.completedAt : meta.generatedAt, sizeBytes: stat.size,
+    runPath: publishedRequest ? workspaceRelativeSource : meta.runPath, publishedPath: publishedDisplay,
+    publishedStatus: record.outputs.published.status, fullAt,
+    preview: boundedPreview.text, truncated: boundedPreview.truncated, previewTotalBytes: utf8Bytes(safe), header,
+  }
+}
+
+function formatOutputRecord(record, maxBytes) {
+  const outputs = record.outputs
+  const lines = [
+    'status: ok',
+    `runId: ${record.runId}`,
+    `workflow: ${record.workflow}`,
+    `runStatus: ${record.status}`,
+    `completedAt: ${record.completedAt}`,
+    `publishStatus: ${outputs.published.status}`,
+    `publishSource: ${outputs.policy?.source ?? 'unknown'}`,
+  ]
+  if (outputs.published.directory) lines.push(`publishedDirectory: ${outputs.published.directory}`)
+  if (outputs.published.message) lines.push(`publishNote: ${outputs.published.message}`)
+  lines.push(`outputs: ${outputs.finalFiles.length}`)
+  for (const file of outputs.finalFiles) {
+    lines.push(`- ${file.path} | ${file.bytes} bytes | generatedAt=${file.generatedAt} | exists=${file.exists !== false}`)
+    lines.push(`  runPath: ${file.runPath}`)
+    lines.push(`  publishedPath: ${file.publishedPath ?? file.runPath}`)
+  }
+  lines.push('next: call outputs with this runId and file="<path>" or "published:<path>" for a bounded preview; published copies are redacted.')
+  const bounded = truncateUtf8(lines.join('\n'), maxBytes, { fullAt: `${RUNS_REL}/${record.runId}/state.json` })
+  return { text: bounded.text, truncated: bounded.truncated }
+}
+
+/** Tool formatting for outputs list / one run summary. */
+export async function formatOutputsList({ workspace, runId, limit = 8, maxBytes: maxBytesInput } = {}) {
+  const maxBytes = normalizeMaxBytes(maxBytesInput)
+  if (runId !== undefined) {
+    const record = await getCompletedOutputRecord({ workspace, runId })
+    return { status: 'ok', text: formatOutputRecord(record, maxBytes).text }
+  }
+  const records = await listCompletedOutputRecords({ workspace, limit })
+  if (records.length === 0) {
+    const empty = 'status: ok\ncompletedRuns: none\nNo completed workflow outputs exist in this workspace yet. Finish a run with submit, then refresh outputs.'
+    const bounded = truncateUtf8(empty, maxBytes)
+    return { status: 'ok', text: bounded.text }
+  }
+  const blocks = [`status: ok`, `completedRuns: ${records.length}`, ...records.map(record => formatOutputRecord(record, maxBytes).text.replace(/^status: ok\n/, '').replace(/\nnext: .*$/s, ''))]
+  blocks.push('next: call outputs with runId (and optional file="<run-relative path>") for metadata or a bounded preview.')
+  const bounded = truncateUtf8(blocks.join('\n\n'), maxBytes, { fullAt: RUNS_REL })
+  return { status: 'ok', text: bounded.text, truncated: bounded.truncated }
+}
+
+/** Tool formatting for one completed-file preview. */
+export async function formatOutputPreview(options = {}) {
+  const maxBytes = normalizeMaxBytes(options.maxBytes)
+  const output = await readCompletedOutput({ ...options, maxBytes })
+  // Keep essential metadata visible even at the 256-byte tool cap: use the
+  // detailed header when it leaves useful preview room, otherwise a compact one.
+  let header = output.header
+  if (maxBytes - utf8Bytes(header) < 96) {
+    header = `status: ok\nrunId: ${output.runId}\nfile: ${output.file}\nsizeBytes: ${output.sizeBytes}\npublishedStatus: ${output.publishedStatus}\n---\n`
+  }
+  const headerBytes = utf8Bytes(header)
+  let text
+  let truncated
+  if (headerBytes >= maxBytes) {
+    const compact = truncateUtf8(header + output.preview, maxBytes, { fullAt: output.fullAt })
+    text = compact.text
+    truncated = true
+  } else {
+    const bounded = truncateUtf8(output.preview, maxBytes - headerBytes, { fullAt: output.fullAt })
+    text = header + bounded.text
+    truncated = bounded.truncated
+  }
+  return { status: 'ok', text, truncated, preview: output.preview, record: output }
 }
 
 export { tailUtf8 }

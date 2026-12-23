@@ -1,15 +1,15 @@
 /** The single model-facing tool: workflows, read-only guidance and diagnostics. */
 import { FlowError } from './errors.js'
 import {
-  getRunStatus, inspectRunTrace, lintWorkflow, listWorkflows, normalizeMaxBytes, prepareWorkspace, retryRun,
+  formatOutputPreview, formatOutputsList, getRunStatus, inspectRunTrace, lintWorkflow, listWorkflows, normalizeMaxBytes, prepareWorkspace, retryRun,
   startRun, submitRun,
 } from './engine.js'
 import { redactText, truncateUtf8 } from './text.js'
 import { normalizePluginConfig } from './config.js'
 import { runNativeSubagent } from './native-subagent.js'
 
-const ACTIONS = ['list', 'start', 'submit', 'status', 'retry', 'inspect', 'lint', 'help']
-const FIELDS = new Set(['action', 'workflow', 'inputs', 'runId', 'result', 'maxBytes', 'rememberApproved', 'topic'])
+const ACTIONS = ['list', 'start', 'submit', 'status', 'retry', 'inspect', 'lint', 'help', 'outputs']
+const FIELDS = new Set(['action', 'workflow', 'inputs', 'runId', 'result', 'maxBytes', 'rememberApproved', 'topic', 'file'])
 const TOPICS = ['overview', 'quickstart', 'authoring', 'policy', 'usage']
 
 const HELP = {
@@ -47,6 +47,7 @@ const HELP = {
     'If the host does not expose usage or observation is disabled in plugin settings, the field degrades to unavailable and the workflow still runs. Local-step work makes no model calls. A user-configured budget warning may append budgetNotice=above-warn-threshold(N)-not-enforced to status; it only displays and never blocks.',
     'Subagent usage is attributed separately when the native child session projects tokenUsage; otherwise state.usage.subagents marks it unavailable. It is never guessed from parent usage.',
     'inspect {runId} shows bounded per-step timing, exit code and previews. lint {workflow} is read-only and catches recipe problems before start.',
+    'outputs lists recent completed runs and their final files (path, bytes, generated time, publish status/path). outputs {runId} shows one run; outputs {runId,file:"digest.md"} returns a redacted bounded preview. file="published:<path>" previews the published copy. Only final files registered on that completed run can be opened; arbitrary workspace paths are rejected.',
   ].join('\n'),
 }
 export const GENERIC_WORKFLOW_HELP = HELP
@@ -55,9 +56,10 @@ const TOOL_DESCRIPTION = [
   'Run a trusted, reusable multi-step workflow from this workspace\'s .generic-workflow/workflows, or inspect/validate one.',
   'START HERE when unsure: action "help" (optional topic: overview, quickstart, authoring, policy, usage) returns short AI-facing guidance. Then list shows recipes and inputs.',
   'Use it when a repeatable task is already defined as a recipe and local work (collecting files, scripts, templates, formatting, saving) should stay on this machine; only the single agent step uses your judgment. Do not use it for one-off tasks, as a wrapper for ordinary shell commands, or for untrusted third-party recipes: command steps execute local code with the user\'s permissions and are not a security sandbox.',
-  'Actions: list (read-only); help (read-only guidance); start (workflow, optional inputs); submit (runId, result); status (runId, includes agent usage when reported); retry (runId, only failed step); inspect (runId, bounded trace/timings/previews); lint (workflow, static validation, executes nothing).',
+  'Actions: list (read-only); help (read-only guidance); start (workflow, optional inputs); submit (runId, result); status (runId, includes agent usage when reported); retry (runId, only failed step); inspect (runId, bounded trace/timings/previews); lint (workflow, static validation, executes nothing); outputs (no args: recent completed runs; runId: final files/sizes/times/publish paths; runId+file: bounded redacted preview, including "published:<path>").',
   'When a new user asks to automate a repeated task, use help topic=authoring: ask only necessary business questions, draft .generic-workflow/workflows/<name>.json for them, lint it, explain the plan, then start. Command policy "ask" fails closed without an interactive approval channel; never bypass it.',
   'Bounded subagents are off by default. Only use a subagent step when the recipe explicitly declares subagents limits and the user has enabled them in Plugins → Generic Workflow settings; if disabled, SUBAGENTS_DISABLED tells the user what to enable. Never invent child output: only schema-validated structured JSON is returned.',
+  'After completion use action "outputs" instead of reading whole generated files into context. Publishing to a custom workspace-relative folder is configured in Plugins → Generic Workflow or per recipe outputs{root,template,overwrite}; the default keeps legacy run-directory behavior.',
   'Each result is bounded by maxBytes and returns only status, next action, necessary workspace-relative paths, and a bounded prompt/preview.',
 ].join(' ')
 
@@ -67,7 +69,7 @@ export const GENERIC_WORKFLOW_TOOL_PARAMETERS = {
     action: {
       type: 'string',
       enum: ACTIONS,
-      description: 'Read-only: help, list, lint, inspect. Run: start, submit, retry, status.',
+      description: 'Read-only: help, list, lint, inspect, outputs. Run: start, submit, retry, status.',
     },
     workflow: {
       type: 'string',
@@ -85,6 +87,10 @@ export const GENERIC_WORKFLOW_TOOL_PARAMETERS = {
     result: {
       type: 'string',
       description: 'Non-empty answer to the paused agent prompt. Required for submit.',
+    },
+    file: {
+      type: 'string',
+      description: 'Optional for action "outputs" with runId: exact run-relative final file from that run\'s outputs listing (for example "digest.md"), or "published:<path>" for its redacted published copy. Never an arbitrary workspace path.',
     },
     rememberApproved: {
       type: 'boolean',
@@ -125,7 +131,7 @@ function validateArgs(args) {
     throw new FlowError('INVALID_ARGS', `action must be one of ${ACTIONS.join(', ')}`)
   }
   const normalized = value.maxBytes === undefined ? undefined : normalizeMaxBytes(value.maxBytes)
-  for (const field of ['workflow', 'runId', 'result', 'topic']) {
+  for (const field of ['workflow', 'runId', 'result', 'topic', 'file']) {
     if (value[field] !== undefined && typeof value[field] !== 'string') throw new FlowError('INVALID_ARGS', `${field} must be a string`)
   }
   if (value.rememberApproved !== undefined && typeof value.rememberApproved !== 'boolean') throw new FlowError('INVALID_ARGS', 'rememberApproved must be a boolean')
@@ -138,6 +144,8 @@ function validateArgs(args) {
   }
   if (value.action === 'submit' && typeof value.result !== 'string') throw new FlowError('INVALID_ARGS', 'submit requires result')
   if (value.action === 'help' && value.topic !== undefined && !TOPICS.includes(value.topic)) throw new FlowError('INVALID_ARGS', `topic must be one of ${TOPICS.join(', ')}`)
+  if (value.file !== undefined && value.action !== 'outputs') throw new FlowError('INVALID_ARGS', 'file is only valid with action "outputs"')
+  if (value.file !== undefined && typeof value.runId !== 'string') throw new FlowError('INVALID_ARGS', 'file requires runId with action "outputs"')
   return normalized === undefined ? value : { ...value, maxBytes: normalized }
 }
 
@@ -211,12 +219,18 @@ export function createGenericWorkflowTool(ctx, configInput) {
         }
         let result
         if (input.action === 'list') result = await listWorkflows({ workspace, maxBytes })
+        else if (input.action === 'outputs') {
+          result = typeof input.runId === 'string' && typeof input.file === 'string'
+            ? await formatOutputPreview({ workspace, runId: input.runId, file: input.file, maxBytes })
+            : await formatOutputsList({ workspace, runId: input.runId, maxBytes })
+        }
         else if (input.action === 'lint') result = await lintWorkflow({ workspace, workflow: input.workflow, maxBytes, pluginConfig })
         else if (input.action === 'inspect') result = await inspectRunTrace({ workspace, runId: input.runId, maxBytes })
         else if (input.action === 'start') result = await startRun({ workspace, workflow: input.workflow, inputs: input.inputs, maxBytes, signal: exec.signal, ...runtime })
         else if (input.action === 'submit') result = await submitRun({ workspace, runId: input.runId, result: input.result, maxBytes, signal: exec.signal, ...runtime })
         else if (input.action === 'status') result = await getRunStatus({ workspace, runId: input.runId, maxBytes, signal: exec.signal })
-        else result = await retryRun({ workspace, runId: input.runId, maxBytes, signal: exec.signal, ...runtime })
+        else if (input.action === 'retry') result = await retryRun({ workspace, runId: input.runId, maxBytes, signal: exec.signal, ...runtime })
+        else throw new FlowError('INVALID_ARGS', `unsupported action "${input.action}"`)
         return { text: result.text }
       } catch (error) {
         return { text: errorResult(error, maxBytes).text }

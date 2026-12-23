@@ -2,7 +2,7 @@
 
 一个**领域无关、Host-only、零运行时 npm 依赖**的 DeepSeek Harness（DSH）本地工作流运行器。重复、确定性的工作留在工作区执行：收集资料、运行脚本、提取事实、渲染模板、保存文件；默认只有唯一的 `agent` 步骤需要模型判断或创作。
 
-> 当前源码版本 **0.3.0**。核心仍是领域无关、零运行时 npm 依赖的本地运行器：默认恰好一个主 agent 步骤，旧配方行为不变；**可选有界结构化 subagent 默认关闭**，只有配方显式声明且用户在插件页开启后才运行。新增一个克制的 **DSH 插件设置/管理页**（Plugins → Generic Workflow），以及基于公开 GitHub Release 检查和 DSH 原生 registry 热更新的闭环。不做独立客户端框架、主题体系、定时器、向量数据库或通用多代理编排。
+> 当前源码版本 **0.3.0**。核心仍是领域无关、零运行时 npm 依赖的本地运行器：默认恰好一个主 agent 步骤，旧配方行为不变；**可选有界结构化 subagent 默认关闭**，只有配方显式声明且用户在插件页开启后才运行。新增一个克制的 **DSH 插件设置/管理页**（Plugins → Generic Workflow），以及基于公开 GitHub Release 检查和 DSH 原生 registry 热更新的闭环；同一页面与 `generic_workflow outputs` 可查看已完成工作流的最终文件、大小/时间/发布位置及有界脱敏内容，并可配置完成后复制到自定义工作区相对目录。不做独立客户端框架、主题体系、定时器、向量数据库或通用多代理编排。
 
 ![Generic Workflow 示意图：厚重的本地资料经确定性漏斗变成一张小提示卡，只为模型判断暂停，随后生成并保存结果](docs/preview.svg)
 
@@ -17,7 +17,7 @@
 2. 帮我在当前工作区的 .generic-workflow/workflows/<取个名字>.json 起草一份配方；命令只用本机已有的可信程序，不拼 shell、不联网上传我的文件。新生成的配方只要有命令，就先把该命令步骤设为 policy:"ask"。
 3. 写好后先调用 {"action":"lint","workflow":"<名字>"}，用人话告诉我：会读哪些文件、会运行什么命令、哪一步才调用模型、结果保存到哪、有没有需要我审批的命令。我确认后再 start。
 4. 如果命令处于 ask，而 DSH 工具调用里没有交互审批界面，请直接用人话告诉我“这条命令还没获批，所以不会运行”，并说明可以用随包 CLI 审批，或在我明确确认后才调整可信配方策略；你绝不能绕过、自己批准或偷偷改成 allow。
-5. 跑完用一句话告诉我结果文件在哪、下次怎么再次运行。
+5. 完成后调用 {"action":"outputs"} / {"action":"outputs","runId":"…"} 核对最终文件、大小、时间与发布位置，需要时用 file 查看有界预览；最后用一句话告诉我结果文件在哪、下次怎么再次运行。
 ```
 
 AI 的推荐工作流、最少提问模板和配方约定见 [`docs/AI_AUTHORING.md`](docs/AI_AUTHORING.md)。工具 description 与 `help` 都按“AI 是第一读者”编写；人只需确认方案、提供文件、必要时审批命令。
@@ -80,7 +80,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 ## 工具：`generic_workflow`
 
-只注册一个工具，`action` 有八个。前五个与 0.1.x 语义兼容；新增的三个和 help 都是只读、不执行配方、不创建 run。
+只注册一个工具，`action` 有九个。前五个与 0.1.x 语义兼容；`inspect`/`lint`/`help`/`outputs` 都是只读、不执行配方、不创建 run。
 
 | `action` | 必填参数 | 行为 |
 |---|---|---|
@@ -88,6 +88,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 | `list` | 无 | 只读列出工作区配方与输入声明（类型、必填/可选、默认值、secret）。 |
 | `lint` | `workflow` | 只读静态校验：JSON、字段、类型、唯一 agent、模板/`promptFile` 是否存在与大小、context 是否由前面声明为产物（否则 warning）、命令策略静态提醒。错误定位到具体字段，不执行命令、不建 run。 |
 | `inspect` | `runId` | 只读有界执行轨迹：每步状态、起止时间、耗时（命令为实测 `durationMs`，其他步骤由起止时间推导；运行中显示 `elapsedMs`）、attempts、命令 exitCode/stdoutBytes/stderrBytes/policy、错误码/消息和脱敏后的输出/日志预览；整体受 `maxBytes` 截断并指向完整本地文件。 |
+| `outputs` | 无 / `runId` / `runId`+`file` | 只读查看完成产物。无参数列出最近完成的 runs、最终文件名、字节数、生成时间、完成状态、发布状态/路径；给 `runId` 列出该 run 的最终文件元数据；再给 `file` 返回该受控文件的有界脱敏预览（`file="published:digest.md"` 查看脱敏发布副本）。只接受该 run 明确登记的最终文件，不接受任意工作区路径；未完成/缺失/未登记都明确报错，总输出受 `maxBytes` 约束。 |
 | `start` | `workflow` | 校验输入，创建新 run，执行本地步骤直到 agent 暂停、失败或完成。`inputs` 可省略可选/有默认值的输入。 |
 | `status` | `runId` | 读取落盘状态；`awaiting_agent` 时重发当前那一步的有界提示，已完成/失败时给短状态；末尾始终尽量保留紧凑 `agentUsage` 行（正文截断也不丢 footer）。 |
 | `submit` | `runId`, `result` | 仅接受停在 agent 的 run。保存答案，取 usage 区间差值，继续后续本地步骤。已完成的重复提交幂等，忽略新答案并说明。 |
@@ -118,6 +119,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
       { "decision": "deny", "executable": ["rm", "del"], "argsAny": ["-rf", "--force", "/s"] }
     ]
   },
+  "outputs": { "root": "deliveries", "template": "{{workflow}}/{{date}}/{{runId}}", "overwrite": "version" },
   "inputs": {
     "title": { "type": "string", "required": true, "description": "标题" },
     "period": { "type": "string", "default": "this week" },
@@ -147,8 +149,8 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 |---|---|---|
 | `collect` | `from`, `to`, `extensions?`, `recursive?`（默认 true）, `maxFiles?`（默认 500，最大 10000）, `maxFileBytes?`（默认 8 MiB） | 收集工作区内普通文本文件，按相对路径排序写成带 `===== FILE: … =====` 分节的文件。跳过符号链接；不收集 `.generic-workflow` 内部；无匹配文件报错。 |
 | `command` | `command`（非空数组：可执行文件 + 固定参数）, `args?`（可模板化的字符串数组）, `cwd?`（默认 `.`）, `timeoutMs?`（默认 30000，100..300000）, `policy?`（`allow`/`ask`/`deny`，缺省继承配方） | `spawn(..., {shell:false})` 直接执行，不拼 shell。stdout/stderr 原始字节与行数计入指标；每流最多 4 MiB，超限终止并失败；脱敏日志落盘 `logs/`。非零退出、超时、启动失败、取消、策略拒绝/未批准都进入可恢复的 `failed`。 |
-| `render` | `template`（相对**配方目录**）, `to`（相对运行目录） | 替换模板变量并保存到运行目录；模板最大 1 MiB。 |
-| `write` | `to`, `content`（字符串模板） | 写模板化内容到运行目录。 |
+| `render` | `template`（相对**配方目录**）, `to`（相对运行目录）, `final?`（默认 true） | 替换模板变量并保存到运行目录；模板最大 1 MiB。成功且 `final` 非 false 时列为最终文件，完成后可发布。 |
+| `write` | `to`, `content`（字符串模板）, `final?`（默认 true） | 写模板化内容到运行目录。成功且 `final` 非 false 时列为最终文件；中间事实/调试可设 `final:false`。 |
 | `agent` | `prompt` 或 `promptFile` 二选一, `context?`（运行目录文件数组）, `maxBytes?`（默认 4096，256..65536） | 渲染提示、附加少量上下文、脱敏保存为 `agent-prompt.md`，返回有界提示并暂停。每个 context 文件最大 8 MiB；不能指向状态/日志等内部文件。 |
 
 子进程继承环境变量并额外得到 `GENERIC_WORKFLOW_RUN_ID`、`GENERIC_WORKFLOW_NAME`、`GENERIC_WORKFLOW_RUN_DIR`、`GENERIC_WORKFLOW_WORKSPACE`。规范化配方 JSON 会快照到运行目录；恢复时模板和脚本取自工作区当前文件。
@@ -219,14 +221,36 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 2. **有界 subagent**：默认关闭开关、`maxCount`（1–4）、`maxConcurrency`（1–2）；说明串行实际边界与尝试计数规则。
 3. **Usage 观测与预算提醒**：`usage.observe` 开关；可选 `budgetWarnTokens` 正整数（留空关闭）。预算仅当已报告 agentUsage 超过阈值时在 `status` 末尾增加 `budgetNotice=above-warn-threshold(N)-not-enforced`，不拦截、不估算 token。
 4. **版本与更新**：显示当前版本、安装来源、DSH 原生更新能力和上次检查结果。检查更新只 GET 公开 `https://api.github.com/repos/JY129279/dsh-generic-workflow/releases/latest`，校验稳定 SemVer 与 HTTPS 字段，不携带凭据、不跟随重定向；网络/证书/HTTP/限流/无效 JSON 都显示明确错误且不改当前安装。
+5. **产物存放与发布**：完成后复制到自定义位置的开关（默认关闭）、工作区相对根目录（默认 `.generic-workflow/runs`）、命名模板（默认 `{{runId}}`，支持 `{{workflow}}/{{runId}}/{{date}}/{{time}}`，UTC）、重名策略 `error / replace / version`。
+6. **已完成文件**：选择已登记的 DSH 工作区，列出最近完成的 runs、最终文件、字节数、生成/完成时间、发布状态与路径；点击“预览”显示有界脱敏内容。没有已完成输出时显示明确空态，不造假数据；源或发布副本丢失会标注并给出错误。
 
-**保存是真实持久化**：Host 侧经已安装 DSH 的 `configEditor.edit(ctx.fiber.entry, …)` 写入当前 profile 的插件 config（不是插件自己改 `cordis.patch.yml`），随后按 DSH Loader 生命周期 reconciling/HMR；读取也来自重载后的 plugin config。UI 只是草稿，点击“保存设置”才写；校验失败、configEditor 不可用、写入拒绝都会显示原因，不声称成功。浏览器通过同源 fetch 访问插件自己的 Host 路由 `/api/generic-workflow/ui/{state,config,updates/check,updates/apply}`（注册在 DSH 已认证的 `connection.fetch` seam，限制 JSON 体积）。`client.js` 是自包含 `window.__ModuleLoader__` 工厂，locale 字典 `genericWorkflow` 提供中/英，刷新/HMR 后配置与界面保留。
+**保存是真实持久化**：Host 侧经已安装 DSH 的 `configEditor.edit(ctx.fiber.entry, …)` 写入当前 profile 的插件 config（不是插件自己改 `cordis.patch.yml`），随后按 DSH Loader 生命周期 reconciling/HMR；读取也来自重载后的 plugin config。UI 只是草稿，点击“保存设置”才写；校验失败、configEditor 不可用、写入拒绝都会显示原因，不声称成功。浏览器通过同源 fetch 访问插件自己的 Host 路由 `/api/generic-workflow/ui/{state,config,updates/check,updates/apply,outputs,outputs/content}`（注册在 DSH 已认证的 `connection.fetch` seam，限制 JSON 体积）。`client.js` 是自包含 `window.__ModuleLoader__` 工厂，locale 字典 `genericWorkflow` 提供中/英，刷新/HMR 后配置与界面保留。
 
 **更新边界（诚实）**：
 
 - 本页的“应用更新”只对 DSH `pluginManager.listBundles()` 标记 `update:'registry'` 的安装启用；先 `listVersions()` 验证目标确为新版、bundle=true、未弃用、兼容，再调用原生 `pluginManager.updateBundle(name,version,{})`。包校验、卸载、安装、HMR 热重载与失败恢复全部由 DSH 原生流水线完成，本插件不自己下载 tarball 或覆盖运行中的代码。
 - 当前开发安装通常是 `link:<local-checkout>` 本地链接，公开 Release 安装通常是 `file:<local-tarball>.tgz`；它们都不在原生 registry 自更新范围。此时 UI 可真实检查新版本，但 Apply 不启用并解释原因；更新 checkout 由开发者完成，DSH HMR 可重新加载。Git 固定提交安装由 DSH 插件页的原生 Update 处理，本页不伪造 pinned spec。这样避免不安全的自改运行中代码。
 - 自动测试用同接口 fake `pluginManager` 覆盖了 registry 闭环、`applied/restart-required`、失败回滚、refused/incompatible/deprecated 目标、网络/TLS/限流/无效输出、local/Git 拒绝。live DSH 上已实测 UI 保存/重载与真实 GitHub Release **TLS 证书链失败时不降级、不改安装**；未在真实 registry 发布本包，因此没有对实际 registry 安装执行线上更新（本机无 npm 登录，本轮禁止发布）。
+
+## 最终产物查看与自定义存放（0.3.0 追加）
+
+### 哪些算最终文件
+
+- 完成后（且仅在 `completed` 时）登记：所有成功的 `render` / `write` 步骤中 `final` 不是 `false` 的生成物，按配方顺序列出。`final:false` 可把中间事实/调试文件排除在最终列表和发布之外（新字段可选，旧配方默认仍列出其 render/write 文件）。
+- 若没有任何合格的 render/write 文件（例如 agent-only 配方），则把 `agent-result.md` 登记为最终文件。
+- `collect`、subagent JSON、命令内部自己创建的文件、日志与状态不是自动登记的最终交付物；需要交付请用 render/write 生成，或把命令输出写入后由后续 write 处理。运行目录仍保留全部历史工作文件。
+
+### 发布规则
+
+- **默认完全兼容**：插件 `outputs.enabled=false` 且配方无 `outputs` 时，策略为 `legacy-default`、root `.generic-workflow/runs`、template `{{runId}}`，解析结果就是本次 runDir，标注 `same-as-run`，不复制、不移动、不改动旧的完成路径。
+- **插件设置**：`config.outputs = { enabled, root, template, overwrite }`，在插件页保存；对未显式声明 `outputs` 的配方生效。**配方**可写可选顶层 `"outputs": { "root": "deliveries", "template": "{{workflow}}/{{date}}/{{runId}}", "overwrite": "version" }`，显式配方策略覆盖插件设置，即使插件发布开关关闭也会发布。
+- 相对工作区的目的地为 `root / rendered-template`；模板只支持 `{{workflow}}`、`{{runId}}`、`{{date}}`、`{{time}}`（UTC）。根/模板必须是工作区相对路径，拒绝绝对路径、盘符/UNC、`..`、尾随点/空格与非法占位符。自定义位置不得位于 `.generic-workflow` 内，只有旧默认 pair 可用。发布前对目标父目录/文件用 `realpath`、`lstat` 包含检查，符号链接越界返回 `PATH_ESCAPE`，目标目录/文件本身是链接时拒绝写穿。
+- **重名策略**：`error`（默认）目标目录已存在则 `OUTPUT_COLLISION`；`version` 使用同级的 `-2`、`-3`… 新目录；`replace` 只覆盖目标目录内同名生成文件，保留无关旧文件。不会删除用户其他文件。
+- **失败与重试**：最终文件登记或发布失败会使 run 变为可重试的 `failed`，`state.error.stepId="outputs"`，但所有已完成本地/agent 步骤和答案保持 `completed`；修正策略/路径后 `retry` 只重试发布，不重跑步骤。新建目录中途失败会清理本次新建目录中的已写文件。
+- **脱敏**：发布副本读取最终文本后，对声明为 `secret:true` 的输入值和常见凭证形状做 `[REDACTED]` 后再写；发布副本字节数/redacted 标记记录在 manifest。原运行目录生成物保持旧行为，不追溯修改；UI/工具对原文件的预览也会脱敏。不要依赖尽力模式识别未声明/编码/分片的秘密。
+- 完成后 `state.outputs` 记录 `{finalFiles, policy, published}`；每个最终文件含 `id/type/path/bytes/generatedAt/runPath/publishedPath`，发布记录含状态、目录、每个目标文件、是否脱敏及错误。旧 v0.2/早期 v0.3 无 `outputs` 元数据的 completed state 由读取层按相同规则推导，不回写/不破坏旧状态。
+- `generic_workflow {action:"outputs"}` 无参数列出最近完成 runs；`{action:"outputs",runId}` 看该 run 元数据；再加 `file:"deliver.md"` 查看原运行文件的有界脱敏预览，`file:"published:deliver.md"` 查看发布副本。只允许该 run `finalFiles`/published manifest 明确登记的文件，`state.json`、日志、中间件、`../` 等一律 `OUTPUT_NOT_FOUND`。预览超 `maxBytes` 带显式截断标记与受控完整路径，不整文件回灌模型。
+- UI 的“已完成文件”只列出 DSH `workspaceRegistry.list()` 中注册的工作区（可下拉选择），Host 不接受任意工作区路径。没有完成输出时显示空态；磁盘文件被移除时显示缺失，不静默用假数据。
 
 ## 状态、并发与恢复
 
@@ -282,17 +306,17 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 以下数字由本机真实执行 `npm run benchmark` 得出（2026-12-23，Windows `win32`，Node.js `v26.15.0`；离线，不调用任何模型；本仓库 0.3.0 当前工具描述/schema）。完整分项与口径见 [`docs/BENCHMARK.md`](docs/BENCHMARK.md)。
 
-同一份 `reading-digest` 配方与脚本；大样本是脚本实际生成并落盘的 240 个确定性合成笔记（153,442 字节原文）。注意工具 description 继续变长（新增 bounded subagent 指引），固定 schema 载荷由 0.2.0 的 3,076 字节增至 **3,405 字节**，小语料的固定开销更明显，必须诚实展示。
+同一份 `reading-digest` 配方与脚本；大样本是脚本实际生成并落盘的 240 个确定性合成笔记（153,442 字节原文）。注意工具 description/schema 继续变长（新增 bounded subagent、最终产物 outputs/file 查看指引），固定 schema 载荷由 0.2.0 的 3,076 字节增至 **4,137 字节**，小语料的固定开销更明显，必须诚实展示。
 
 | 输入规模 | 朴素全塞基线（UTF-8 字节） | 插件真实工具结果 `start + submit` | 加一次工具 schema 固定载荷 | 仅工具结果降幅 | 含 schema 一次降幅 |
 |---|---:|---:|---:|---:|---:|
-| 自带 4 篇笔记（2,031 字节原始资料） | 8,389 | 3,587 | 6,992 | 57.24% | 16.65% |
-| 240 篇合成笔记（153,442 字节原始资料） | 322,515 | 3,670 | 7,075 | 98.86% | 97.81% |
+| 自带 4 篇笔记（2,031 字节原始资料） | 8,389 | 3,587 | 7,724 | 57.24% | 7.93% |
+| 240 篇合成笔记（153,442 字节原始资料） | 322,515 | 3,670 | 7,807 | 98.86% | 97.58% |
 
 怎么诚实理解：
 
-- 主基线包含“原始资料 + 配方/模板说明 2,410 + 本地中间结果”；`collected.md` 又带格式重复了原文，所以基线有意计入这种重复。若只算“原文 + 说明 + 小 facts + 一行 stdout”，大样本基线为 **157,643** 字节，对比插件 + 一次 schema 的 **7,075** 是约 **22.28 倍**，降幅约 **95.51%**；小样本为 **6,168** 字节，对比 **6,992** 插件反而**更贵约 13.4%**——小任务下固定 schema/提示开销可能完全抵消收益。
-- 按“三个模型请求的简单工具循环，schema 与上一次结果被重读”的保守模型估算，小样本累计 **16,133** 字节高于 8,389；大样本 **16,274** 低于 322,515。这不是供应商账单。
+- 主基线包含“原始资料 + 配方/模板说明 2,410 + 本地中间结果”；`collected.md` 又带格式重复了原文，所以基线有意计入这种重复。若只算“原文 + 说明 + 小 facts + 一行 stdout”，大样本基线为 **157,643** 字节，对比插件 + 一次 schema 的 **7,807** 是约 **20.19 倍**，降幅约 **95.05%**；小样本为 **6,168** 字节，对比 **7,724** 插件反而**更贵约 25.2%**——小任务下固定 schema/提示开销可能完全抵消收益。
+- 按“三个模型请求的简单工具循环，schema 与上一次结果被重读”的保守模型估算，小样本累计 **18,329** 字节高于 8,389；大样本 **18,470** 低于 322,515。这不是供应商账单。
 - 模型可见字节实测：`start` 2,331 / `submit` 1,256（小），2,389 / 1,281（大）；两例提示与预览均未截断。粗略 `ceil(bytes/4)` 仅作量级草估：小样本工具结果约 897、基线约 2,098；大样本约 918、基线约 80,629。**不是 tokenizer 实测，更不是费用。**
 - 结论：优势来自“重复执行 + 原始材料远大于模型所需小上下文”；不是任何任务都省，更不是把费用保证降低 98%。
 
@@ -308,7 +332,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 ## 验证与开发
 
-`npm test` 使用 `node:test`，不访问网络、无需安装依赖。当前 0.3.0 套件保留原有全部 35 项并新增 15 项，共 **50 项**：有界 subagent（schema/默认关闭/显式上限/串行/结构化校验/超时/错误/重试/usage/native 适配器/工具注入）、插件 config 严格校验与实际策略/usage 开关、更新检查（网络/TLS/HTTP/限流/无效 release/SemVer）、registry 原生更新闭环与回滚/拒绝、本地与 Git 边界、UI bridge/configEditor 持久化、四个认证路由与请求限额、Client 工厂/槽位/双语/theme token 静态检查。本机最终通过与命令输出见交付总结。
+`npm test` 使用 `node:test`，不访问网络、无需安装依赖。当前 0.3.0 套件保留原有全部 35 项并新增 22 项，共 **57 项**：有界 subagent（schema/默认关闭/显式上限/串行/结构化校验/超时/错误/重试/usage/native 适配器/工具注入）、插件 config 严格校验与实际策略/usage 开关、更新检查与原生 registry 闭环、UI/configEditor 持久化、Client 静态检查，以及最终产物（final/final:false、旧 state 推导、默认不复制、插件/配方发布优先级、脱敏、三种重名策略、仅发布重试、符号链接越界、受控预览/截断、`outputs` 工具与 UI registry 限定）。本机最终通过与命令输出见交付总结。
 
 核心文件：
 
@@ -316,14 +340,15 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 |---|---|
 | `index.js` | Host 入口：`inject = ['tools','workingDirectory']`，`apply(ctx,config)` 校验插件配置、注册一个工具；在可选 `connection` 子上下文注册 UI 路由。 |
 | `client.js` | 自包含浏览器半端：`window.__ModuleLoader__` 懒工厂、`plugins.bundle.config` 槽、`genericWorkflow` 中英 locale、React 原生控件设置/更新页。 |
-| `src/config.js` | 插件配置默认值与严格校验（护栏、subagent、usage 开关/预算提醒）。 |
-| `src/tool.js` | 原始 `ToolDefinition`、AI-first description、8 actions、help 文本、可选 DSH usage 读取、native subagent 回调注入与有界错误结果；不导入 DSH 内部包。 |
-| `src/engine.js` | 状态机、策略/审批调用、collect/command/render/write/agent/subagent 执行、usage 快照/分账、锁、落盘、恢复、lint、inspect。 |
+| `src/config.js` | 插件配置默认值与严格校验（护栏、subagent、usage 开关/预算提醒、outputs 发布设置）。 |
+| `src/tool.js` | 原始 `ToolDefinition`、AI-first description、9 actions（新增只读 outputs）、help 文本、可选 DSH usage 读取、native subagent 回调注入与有界错误结果；不导入 DSH 内部包。 |
+| `src/engine.js` | 状态机、策略/审批调用、collect/command/render/write/agent/subagent 执行、完成产物登记/发布/仅发布重试、受控预览、usage 快照/分账、锁、落盘、恢复、lint、inspect、outputs。 |
+| `src/outputs.js` | 输出设置严格校验、命名模板（UTC tokens）、防越界/符号链接发布、三种重名策略、发布副本脱敏、失败清理。 |
 | `src/native-subagent.js` | DSH `ctx.subagents.startActivation(spawn, caller, outputSchema, maxDepth:0)` 薄适配器，仅回传 structured + best-effort child usage。 |
 | `src/policy.js` | 简单规则求值、内置危险规则、精确调用指纹、会话审批哈希读写（不存明文 argv）。 |
 | `src/workflow.js` | 配方/输入/`commandPolicy`/`subagents`/结构化输出 schema 严格校验与默认值。 |
 | `src/updater.js` | 公开 GitHub Release 检查、SemVer、安全分类与 DSH 原生 registry 更新委托。 |
-| `src/ui-server.js` | 认证同源路由、configEditor 持久化、config/update/apply bridge。 |
+| `src/ui-server.js` | 认证同源路由、configEditor 持久化、config/update/apply bridge、注册工作区限定的已完成后台文件列表/有界预览。 |
 | `src/paths.js` / `src/text.js` | 路径包含检查、UTF-8 截断、脱敏。 |
 | `scripts/workflow-cli.mjs` | 共享引擎的零依赖 CLI：help/list/lint/start/status/inspect/submit/retry，交互审批。 |
 | `examples/reading-digest/` | 保留的通用示例工作区。 |
@@ -338,6 +363,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 - subagent 的真实 native 调用只在 DSH Host 工具中可用；独立 CLI 或未注入回调的纯引擎调用会明确失败。自动测试以 fake provider/callback 与本机安装源码核对为证据，本轮未让真实付费模型执行一个子代理来核对 provider 数值；native 子 usage 若在结果结算时已回收则明确 unavailable。
 - 设置页是 bundle 详情页里的受控 React 页面，不是独立设置框架；风险规则只是字面护栏，可能误报或被脚本内部行为绕过。DSH 对普通 config 的重启/HMR 可能使一次保存响应短暂断开；权威值以 profile 持久化与重载后的页面为准。未做完整无障碍/多语言逐像素审计，仅实测当前中文 Desktop 页面与静态双语键覆盖。
 - 更新应用只走 DSH 原生 registry 包路径（Git 指向插件页原生操作）；本地 link/file 安装仅检查并解释原因，不自行下载覆盖。实际 live 检查在此机器因操作系统/代理证书链 `UNABLE_TO_VERIFY_LEAF_SIGNATURE` 失败，UI 正确显示错误、未降级为不安全下载、未改安装；真实 registry 发布安装的线上更新未实测。
+- 最终文件仅登记成功的 render/write（`final` 非 false）或 agent-only 的 `agent-result.md`；命令直接创建的文件/日志不会自动成为最终交付物。发布只支持工作区相对目标，不支持把产物写到工作区外绝对路径；只处理 UTF-8 文本最终文件。发布副本脱敏依赖声明 secret 和模式识别，不覆盖任意编码/自定义秘密。`replace` 覆盖同名生成文件且无法回滚被覆盖内容；新目录发布中途失败会清理本次写入。旧运行产物保持历史行为，不会追溯脱敏。
 - command policy 是简单 basename/argv 字面子串规则，可被可信脚本内部行为绕过；它只守 recipe 直接调用。参数子串 allow/deny 可能误报，不解析 `bash -c`、PowerShell、cmd 或脚本内容；不做 shell 语法分析。
 - 普通 DSH 工具无交互审批 UI；`ask` 只能通过 CLI 或给 `startRun/submitRun/retryRun` 注入 `approve` 回调完成，否则 fail closed。`rememberApproved` 不是安全凭据；同会话同 argv 自动复用，若用户希望每次确认，请不要选择 `always`/`--remember`。默认 CLI 每次新会话；显式 `--session` 才跨进程复用。
 - DSH usage 读取使用 `sessionProjections.stateOf(session,'tokenUsage')`（与本任务指定一致；安装的 0.3.0-rc.2 源码将其标为 deprecated 但仍有实现）。它是会话累计差值，可能含同会话其他调用，不精确归属单步；Host 无投影或字段缺失时只显示 unavailable。未来 DSH 若移除旧 `stateOf`，需要改为持有投影 handle 或上游公开读取接口；本版没有伪造 token。

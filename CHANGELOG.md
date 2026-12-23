@@ -14,6 +14,8 @@
 - **配置真正驱动行为**：`src/config.js` 严格校验并兼容默认值：`commandPolicy.default=allow`、`dangerousRules=false`、`subagents.enabled=false`、`maxCount=2`、`maxConcurrency=1`、`usage.observe=true`、`budgetWarnTokens=null`。插件默认作用域只覆盖未自行声明 commandPolicy 的配方，内置危险规则开启后可压过配方 allow；预算阈值触发时只在 status 追加不拦截的 `budgetNotice`，`usage.observe=false` 不读 totals 并显示 disabled。
 - **Authenticated UI Host API + 持久化**：`src/ui-server.js` 在可选 `connection.fetch` 上注册 GET state、POST config、POST updates/check、POST updates/apply 四路由，JSON 16 KiB 上限、no-store/nosniff。保存调用 DSH `configEditor.edit(ctx.fiber.entry,…)` 写入 profile 配置并由 Loader/HMR 重载；失败/缺失编辑器和非法候选不宣称保存。
 - **更新检查与原生热更新接入**：`src/updater.js` 只 GET 公开 HTTPS GitHub Release，验证 SemVer/稳定 channel/HTTPS 资产，分类超时、网络、TLS 证书、HTTP、限流、无效 JSON/Release；不发送凭据、不跟重定向、不不安全降级。仅对 DSH `listBundles().update==='registry'` 的安装，先 `listVersions()` 验证目标 bundle/兼容/未弃用，再调用原生 `pluginManager.updateBundle` 完成校验、安装、HMR 与失败回滚；Git/local link/file 仅检查并解释，不自行下载或改写运行中代码。
+- **最终文件查看（工具 + UI）**：完成时登记最终文件（成功的 render/write 且 `final` 非 false；agent-only 回退 `agent-result.md`），记录路径、字节数、生成/完成时间、发布位置。新增只读 `generic_workflow {action:"outputs"}`、`outputs {runId}`、`outputs {runId,file}`；`file:"published:<path>"` 预览发布副本。只允许该 completed run 明确登记的文件，`state.json`/日志/中间件/`..` 均拒绝；预览脱敏且受 `maxBytes` 约束。旧 state 无 outputs 元数据时由读取层推导。
+- **自定义产物发布**：`src/outputs.js` + 配置/配方可选 `outputs { enabled?, root, template, overwrite }`；默认关闭且旧 root `.generic-workflow/runs` + `{{runId}}` 解析为原 runDir，无复制，不破坏旧配方。自定义只在完成后复制最终文件到工作区相对 `root/rendered-template`（workflow/runId/date/time UTC）；拒绝绝对路径、`..`、内部 `.generic-workflow` 目标与符号链接越界/写穿。策略 `error`（默认冲突失败）、`version`（-2/-3…）、`replace`（只覆盖同名生成文件，保留无关文件）。发布副本脱敏，原运行产物保持历史行为；发布失败为可重试 `failed/stepId=outputs`，`retry` 只重发不重跑步骤。
 - [`docs/RELEASE_CHECKLIST_0.3.0.md`](docs/RELEASE_CHECKLIST_0.3.0.md)：待审批的 tag/Release 资产/市场条目/独立测试脚本/回滚清单，不预先执行发布。
 
 ### Changed
@@ -25,12 +27,12 @@
 
 ### Verification（本地、离线或本机安装）
 
-- `npm run check`：**27 个 JavaScript 模块**通过 `node --check`，**6 个 JSON** 与 bundle 清单通过解析。
-- `npm test`：**50 项通过，0 失败，0 跳过**（保留原 35 项 + 15 项 subagent/config/UI/updater 新测）。
+- `npm run check`：**29 个 JavaScript 模块**通过 `node --check`，**6 个 JSON** 与 bundle 清单通过解析。
+- `npm test`：**57 项通过，0 失败，0 跳过**（原 35 项 + subagent/config/UI/updater 15 项 + outputs 发布与受控预览 7 项）。
 - `npm run demo`：旧 `reading-digest` 全流程仍通过，缓存清理。
-- `npm run benchmark`：schema 因新工具说明从 3,076 增至 3,405；小样本工具结果 3,587 vs 基线 8,389，含一次 schema 6,992（降幅 16.65%）；去重小基线 6,168 下插件更贵约 13.4%。大样本结果 3,670 vs 322,515，含 schema 7,075（降幅 97.81%）；去重基线 157,643 下约 22.28 倍。详见 BENCHMARK。
+- `npm run benchmark`：最终 schema 因增加只读 outputs action/file 字段从 3,405 增至 4,137；小样本工具结果 3,587 vs 基线 8,389，含一次 schema 7,724（降幅 7.93%）；去重小基线 6,168 下插件更贵约 25.2%。大样本结果 3,670 vs 322,515，含 schema 7,807（降幅 97.58%）；去重基线 157,643 下约 20.19 倍。详见 BENCHMARK。
 - `npm pack --dry-run --json`：核对包含 client/CLI/新源码/文档/示例，无运行、审批、临时、node_modules、tgz（最终输出见交付总结）。
-- **当前 DSH Desktop `0.3.0-rc.2` 实际安装**（profile 已链接该仓库）：重新组合后 `plugins.bundle.config` 槽出现 `key=dsh-generic-workflow` 活跃 occupant；实际打开 Plugins → Generic Workflow 设置页，截图确认三组设置与版本/更新区渲染。通过界面切换危险规则与 bounded subagent、点击保存，profile 的 `cordis.patch.yml` 确实写入相应 config；重载后 UI/配置保留；随后通过界面恢复默认并再次确认持久化。实际点击“检查更新”得到 `TLS certificate verification failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE)`，UI 显示可操作错误且未降级/未改安装。`generic_workflow` 工具仍在运行列表。
+- **当前 DSH Desktop `0.3.0-rc.2` 实际安装**（profile 已链接该仓库）：重新组合后 `plugins.bundle.config` 槽出现 `key=dsh-generic-workflow` 活跃 occupant；实际打开 Plugins → Generic Workflow 设置页，截图确认设置与版本/更新区渲染。通过界面切换危险规则与 bounded subagent、点击保存，profile 的 `cordis.patch.yml` 确实写入相应 config；重载后 UI/配置保留；随后通过界面恢复默认并再次确认持久化。实际点击“检查更新”得到 `TLS certificate verification failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE)`，UI 显示可操作错误且未降级/未改安装。追加 outputs 后再次实机确认新版 Client 活跃、最终产物发布控件与“已完成文件”区渲染；该区实际列出了当前注册工作区中已有 completed 运行的真实最终文件元数据（文件、字节、时间、默认目录来源）和预览入口，未报告私人文件名。期间发现并修复 rolling HMR 下 Client 遇旧 Host 响应缺少 `outputs` 时崩溃的问题：Client 现在用兼容默认值补齐缺失 section，重新加载后 occupant 恢复 active。`generic_workflow` 工具仍在运行列表并包含 outputs/file。
 
 ### Known limitations / not yet verified
 

@@ -1,5 +1,6 @@
 /** Plugin-instance configuration defaults and strict, dependency-free validation. */
 import { FlowError } from './errors.js'
+import { normalizeOutputSettings } from './outputs.js'
 
 export const PLUGIN_VERSION = '0.3.0'
 export const PLUGIN_NAME = 'dsh-generic-workflow'
@@ -15,6 +16,7 @@ export function defaultPluginConfig() {
     // including retries, so 2 leaves room for one retry of a single subagent step.
     subagents: { enabled: false, maxCount: 2, maxConcurrency: 1 },
     usage: { observe: true, budgetWarnTokens: null },
+    outputs: { enabled: false, root: '.generic-workflow/runs', template: '{{runId}}', overwrite: 'error' },
   }
 }
 
@@ -51,7 +53,7 @@ function integerIn(value, label, fallback, min, max) {
 export function normalizePluginConfig(raw) {
   if (raw === undefined) return defaultPluginConfig()
   if (!isRecord(raw)) throw new FlowError('CONFIG_INVALID', 'plugin config must be an object')
-  onlyKeys(raw, ['commandPolicy', 'subagents', 'usage'], 'config')
+  onlyKeys(raw, ['commandPolicy', 'subagents', 'usage', 'outputs'], 'config')
   const defaults = defaultPluginConfig()
 
   const commandRaw = raw.commandPolicy ?? {}
@@ -70,6 +72,7 @@ export function normalizePluginConfig(raw) {
   if (budgetWarnTokens !== null) {
     budgetWarnTokens = integerIn(budgetWarnTokens, 'config.usage.budgetWarnTokens', null, 1, USAGE_BUDGET_WARN_LIMIT)
   }
+  const outputs = normalizeOutputSettings(raw.outputs, { label: 'config.outputs', allowEnabled: true })
 
   return {
     commandPolicy: {
@@ -85,5 +88,6 @@ export function normalizePluginConfig(raw) {
       observe: boolean(usageRaw.observe, 'config.usage.observe', defaults.usage.observe),
       budgetWarnTokens,
     },
+    outputs,
   }
 }
