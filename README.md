@@ -35,13 +35,13 @@ AI 的推荐工作流、最少提问模板和配方约定见 [`docs/AI_AUTHORING
 
 - **DSH 插件管理**：在插件页选择本地目录，或让 `plugin_manager` 的 `install_bundle` 指向本仓库目录。
 - **GitHub 源码**：`dsh plugin --profile <你的profile> add github:JY129279/dsh-generic-workflow`。
-- **预构建包与更新包**：截至 2026-12-25，GitHub 公开 Release 最新仍是 `v0.3.0`；本次 `0.4.0` 已在本地生成源码与两个更新资产，但**尚未** git push/tag、创建 GitHub Release、npm publish 或修改市场上游目录。发布后安装可用：
+- **预构建包与更新包**：GitHub 已发布 [v0.4.0](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.4.0)，附版本化包、浮动名包、SHA-256 清单和 manifest。安装/升级到该 Release 可用：
 
   ```sh
   dsh plugin --profile <你的profile> add https://github.com/JY129279/dsh-generic-workflow/releases/download/v0.4.0/dsh-generic-workflow-0.4.0.tgz
   ```
 
-  本地产物在 `release/`（`npm run release:pack` 可重建）：版本化资产 `dsh-generic-workflow-0.4.0.tgz`、浮动名资产 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`。市场热更新的外部发布前提与步骤见 [`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)；仅有本地 tgz 并不等于线上市场已有新版。
+  Release 资产：`dsh-generic-workflow-0.4.0.tgz`、同字节浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`。本仓库 `npm run release:pack` 可在 `release/` 重建同样命名的产物。**npm registry 包 `dsh-generic-workflow` 未发布**；市场是否已把旧安装识别为可更新还取决于市场上游目录合并，见 [`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)。
 
 安装后只注册一个模型工具 `generic_workflow`，并在 DSH 插件详情页的 **Plugins → 已安装 → Generic Workflow** 内提供真实设置/管理页，在对话输入框提供上述条件显示的开关。`sessionProjections` 是**可选** usage 来源，不是加载硬依赖。
 
@@ -240,7 +240,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 - 本页的“应用更新（DSH 原生）”只对 DSH `pluginManager.listBundles()` 标记 `update:'registry'` 的安装启用；先 `listVersions()` 验证目标确为新版、bundle=true、未弃用、兼容，再调用原生 `pluginManager.updateBundle(name,version,{})`。包校验、卸载、安装、HMR 重载与失败恢复全部由 DSH 原生流水线完成，本插件不自己下载 tarball 或覆盖运行中的代码。
 - **市场热更新**由 `dshmarket` 的公开 `UPDATE-API-V1` 承担：本页只做同源能力发现与状态展示/发起/轮询/呈现回滚结果。页面不发送下载地址或凭据头。它适用于市场/npm 管理的安装；`link:<local-checkout>` 开发副本、直接本地 `file:` 安装、Git 固定提交仍不会被偷偷替换，Git 固定提交由 DSH 插件页原生 Update 处理。市场是否把某个 Release 压缩包安装视为可更新取决于已发布资产与市场上游目录条目，见 [`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)。
-- 自动测试用同接口 fake `pluginManager` 与 fake `dshmarket UPDATE-API-V1` 覆盖 registry 闭环、`applied/restart-required`、失败恢复、refused/incompatible/deprecated 目标、网络/TLS/限流/无效输出、local/Git 拒绝，以及市场状态/热更新/重启/版本不匹配/失败/取消/超时/回滚/拒绝非受信端点。live DSH 上已实测设置页保存/重载、真实 GitHub Release TLS 失败时不降级、0.4.0 Host/Client HMR、开关显示/隐藏/切换/重载保留；**没有**在真实线上 dshmarket 执行 Apply（本机无已安装的可用市场实例，0.4.0 尚未对外发布或改动上架目录），也没有 npm 登录，不能把 fake 或本地 link 重载说成线上更新。
+- 自动测试用同接口 fake `pluginManager` 与 fake `dshmarket UPDATE-API-V1` 覆盖 registry 闭环、`applied/restart-required`、失败恢复、refused/incompatible/deprecated 目标、网络/TLS/限流/无效输出、local/Git 拒绝，以及市场状态/热更新/重启/版本不匹配/失败/取消/超时/回滚/拒绝非受信端点。live DSH 上已实测设置页保存/重载、真实 GitHub Release TLS 失败时不降级、0.4.0 Host/Client HMR、开关显示/隐藏/切换/重载保留；**没有**在真实线上 dshmarket 执行 Apply（本机无已安装的可用市场实例），npm registry 包未发布，不能把 fake 或本地 link 重载说成真实市场 Apply。
 
 ## 最终产物查看与自定义存放（0.3.0 追加）
 
@@ -385,13 +385,13 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 - 未做实时付费模型 provider usage 端到端实测或真实费用对照；benchmark 只测字节和离线脚本替身。本轮完成了中文 Desktop 上新开关的显示/隐藏/切换/重载实际渲染验收，但未做完整无障碍与所有主题/语言/尺寸的逐像素审查。
 - 对话开关只在当前工作区存在结构完整配方时显示；坏 JSON/缺模板会被排除，命令策略/子代理开关属于运行时策略，工具仍会按真实护栏成功或 fail closed。提示词只设置模型行为倾向，不替代工具权限，也不能保证模型每次都路由到用户想要的配方。
 - 本轮 live UI 只实测显示/隐藏、真实点击开关、状态落盘与重载保留；未在真实模型回合里验证其遵循提示词的回复质量，也未做英文/小屏逐像素布局审查。
-- `dshmarket` 线上热更新没有实际执行：本机 desktop profile 的官方市场未安装，0.4.0 未对外发布，且本机观察到市场上游目录条目仍固定在旧版资产。已实现并按 dshmarket 1.88.11 源码核对其公开 API 契约，用 fake 响应覆盖全部分支；实际线上闭环还需要发布 Release + 上游目录改为浮动 tarball（或发布 npm 包），见 [`docs/RELEASE_CHECKLIST_0.4.0.md`](docs/RELEASE_CHECKLIST_0.4.0.md)。
+- `dshmarket` 线上 Apply 没有实际执行：本机 desktop profile 的官方市场未安装。0.4.0 GitHub Release 与浮动名资产已发布；本机观察到上游目录原条目固定在 `v0.3.0` 资产，已向上游提交浮动 tarball 更新 PR，需维护者审核合并/目录重建后才对旧市场安装生效（npm 包未发布）。已实现并按 dshmarket 1.88.11 源码核对公开 API 契约，用 fake 响应覆盖全部分支，未把 fake 说成真实市场 Apply，见 [`docs/RELEASE_CHECKLIST_0.4.0.md`](docs/RELEASE_CHECKLIST_0.4.0.md)。
 
 ## 发布状态
 
-- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。当前本地工作副本已更新到 0.4.0；本轮未 git commit/push、tag、创建 GitHub Release、npm publish 或修改市场上游目录（遵循不擅自对外发布）。GitHub 公开最新 Release 仍为 `v0.3.0`。
-- **本地更新包**：`npm run release:pack` 生成 `release/dsh-generic-workflow-0.4.0.tgz`、浮动名 `release/dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`；`release/` 被 git/npm ignore，不进插件包。发布前清单见 [`docs/RELEASE_CHECKLIST_0.4.0.md`](docs/RELEASE_CHECKLIST_0.4.0.md)。
-- **插件市场**：dshmarket 的更新来源要求浮动 GitHub Release 资产且上游目录条目不再固定旧版；本机目录快照仍是旧固定条目，本轮没有上游权限/授权执行目录 PR。代码已支持公开市场 API，线上 Apply 尚未实测；只有完成清单中的 Release 与目录更新后，已安装的市场副本才可通过页面/市场热更新。
+- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。0.4.0 源码已提交并推送到 `main`，创建标签 `v0.4.0` 与 GitHub Release；`package.json` / `src/config.js` 与标签版本一致。npm registry 包未发布。
+- **更新包**：GitHub Release `v0.4.0` 已上传 `dsh-generic-workflow-0.4.0.tgz`、浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`；两 tgz 同字节，可在 Release 页下载。`npm run release:pack` 可从源码重建这些本地文件；`release/` 被 git/npm ignore，不进插件包。验收记录见 [`docs/RELEASE_CHECKLIST_0.4.0.md`](docs/RELEASE_CHECKLIST_0.4.0.md)。
+- **插件市场**：已向 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 提交目录条目更新 PR，将固定旧资产改为 `releases/latest/download/dsh-generic-workflow.tgz` 并同步描述；上游合并/重建索引前，旧缓存条目仍可能显示旧来源。代码已支持公开 dshmarket 更新 API，真实市场 Apply 仍需上游合并后在按市场管理的旧安装上验收。
 - **兼容性**：`engines.dsh: "^0.3.0-rc.2"`，在已安装 DSH `0.3.0-rc.2` 上核对 `systemPrompt.section`、`agent.ctx`、`agents`、`workingDirectory`、Client slots（`conversation.input.left`）、`connection.fetch`、`configEditor`、`pluginManager` 与 dshmarket `UPDATE-API-V1` 源码/文档；其他 0.3.x 版本未逐一实测。`client.js` 是自包含浏览器模块，无新增运行时 npm 依赖；默认旧配方仍然恰好一个 `agent` 步骤、命令默认 `allow`。
 
 ## License

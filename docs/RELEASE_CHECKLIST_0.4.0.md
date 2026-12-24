@@ -1,6 +1,6 @@
 # Generic Workflow 0.4.0 发布与热更新清单
 
-状态：**本地实现、测试、打包完成；外部发布未执行**。2026-12-25（Asia/Shanghai）。
+状态：**源码、测试、打包完成；0.4.0 源码已推送，GitHub Release v0.4.0 已发布并上传资产；市场上游目录更新 PR 已提交待审核；npm 未发布；真实线上市场 Apply 留待上游目录生效后独立验收**。2026-12-25（Asia/Shanghai）。
 
 ## 本次新增
 
@@ -9,21 +9,21 @@
 - `client.js`：`conversation.input.left` 槽的真实 pill 开关；`dshmarket UPDATE-API-V1` 能力探测、状态检查、Apply、轮询、失败/回滚呈现。
 - 新测试：`test/chat-mode.test.mjs`、`test/client-chat-market.test.mjs`，覆盖空工作区隐藏/有配方显示、热重载保留开关、配方/产品 SHA-256 不变、市场 API 全部分支。
 
-## 发布前必须完成（需要仓库/目录权限）
+## 发布执行清单
 
-1. 复核并提交源码；`git status` 应只包含预期源码/文档/测试修改，无 `release/`、运行缓存、临时配方或真实用户状态。
-2. `npm run check && npm test && npm run demo && npm run benchmark`。
-3. `npm run release:pack`。核对 `release/release-manifest.json`、`release/SHA256SUMS.txt`。两个 tgz 必须 `name=dsh-generic-workflow`、`version=0.4.0`，含 `client.js`、`src/chat-mode.js`、`docs/CHAT_MODE.md`、`docs/HOT_UPDATE.md`，不含 `test/`、`.generic-workflow/runs`、`node_modules`、`release/`。
-4. 创建并 push 标签 `v0.4.0` 到 `https://github.com/JY129279/dsh-generic-workflow`（提交需包含与 tag 一致的 `package.json` 0.4.0）。
-5. 创建 GitHub Release `v0.4.0`（正式版、非 prerelease/draft），上传 `release/dsh-generic-workflow-0.4.0.tgz` 与 `release/dsh-generic-workflow.tgz`。发布说明可直接取 `CHANGELOG.md` 的 0.4.0 小节。
-6. **目录升级（市场热更新的关键）**：向 awesome-dsh-plugin 的目录条目提交更新，使 `dsh-generic-workflow` 的 `npm` 为 `null`、`tarball` 为：
+1. ✅ 复核并提交源码到 `main`，`package.json` 与 `src/config.js` 均为 `0.4.0`。
+2. ✅ `npm run check`（33 JS/7 JSON）、`npm test`（66/66）、`npm run demo`、`npm run benchmark`。
+3. ✅ `npm run release:pack`，核对 `release/release-manifest.json`、`release/SHA256SUMS.txt`、两 tgz 同字节且为 45 个文件；解包确认含新源码/文档，不含测试、运行缓存、`node_modules`、`release/`。
+4. ✅ 创建并 push 标签 `v0.4.0` 与 GitHub Release（正式版）。
+5. ✅ 上传 `dsh-generic-workflow-0.4.0.tgz`、`dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json` 到 Release，并核对已发布资产的 SHA-256。
+6. ✅ **目录升级（市场热更新的关键）**：向上游提交 PR，将 `data/plugins/JY129279__dsh-generic-workflow.yml` 的固定旧资产更新为浮动资产并同步描述：
 
    ```text
    https://github.com/JY129279/dsh-generic-workflow/releases/latest/download/dsh-generic-workflow.tgz
    ```
 
-   当前缓存条目的 `tarball` 固定为 v0.3.0 版本化资产，不符合 dshmarket 对“可自动更新的浮动 Release 资产”的授权条件。仅上传 Release 而不改目录，市场不会自动把旧安装识别为可更新。
-7. （可选、替代路径）发布 npm 包 `dsh-generic-workflow@0.4.0` 并让目录 `npm` 指向它，此时 DSH 原生 registry 更新与市场 npm 路径都可工作。本机 `npm whoami` 未登录，本次未执行。
+   原条目的 `tarball` 固定为 v0.3.0 版本化资产，不符合 dshmarket 对“可自动更新的浮动 Release 资产”的授权条件。PR 合并并重建索引前，旧市场缓存不一定会自动把旧安装识别为可更新。
+7. ⏳ （可选、替代路径）发布 npm 包 `dsh-generic-workflow@0.4.0` 并让目录 `npm` 指向它，此时 DSH 原生 registry 更新与市场 npm 路径都可工作。本机 `npm whoami` 未登录，未发布。
 
 ## 独立验收（发布后）
 
@@ -45,6 +45,6 @@
 
 ## 已知外部限制
 
-- 真实线上 dshmarket Apply 未执行：本机没有安装可用的市场运行实例，也无 GitHub/上架目录/npm 发布权限。
+- 真实线上 dshmarket Apply 未执行：本机没有安装可用的市场运行实例；GitHub Release 已上线，上游目录 PR 是否合并及重建后的索引传播属于外部审核流程。
 - 未调用真实付费模型验证“模型遵循提示词去运行配方”的端到端回复；提示词内容、动态 section 注册/撤回、热重载恢复与所有工具语义已测试。
 - 若市场/DSH 报告 `restartRequired`，本插件不擅自重启宿主；提示用户按市场/Desktop 指示重启。这是宿主正常语义，不冒充热生效。

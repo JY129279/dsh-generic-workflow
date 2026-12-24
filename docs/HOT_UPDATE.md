@@ -40,7 +40,7 @@
 - 上传 `release/dsh-generic-workflow-0.4.0.tgz` **和** `release/dsh-generic-workflow.tgz`（两文件字节相同，后者是浮动资产名）；
 - 市场上游目录（本机缓存来自 awesome-dsh-plugin）将该插件的 `tarball` 更新为浮动 URL `https://github.com/JY129279/dsh-generic-workflow/releases/latest/download/dsh-generic-workflow.tgz`，`npm` 保持 `null`；已安装的 0.3.0 规格应是该仓库的 Release 压缩包 URL。
 
-> **实测到的上游状态（2026-12-25，本机目录快照）**：公开 Release 最新为 `v0.3.0`；目录里 `dsh-generic-workflow` 的 `tarball` 仍固定在 `.../releases/download/v0.3.0/dsh-generic-workflow-0.3.0.tgz`。按上述 dshmarket 规则，这个固定条目不会被它当成可自动更新的浮动资产。本轮没有 git push/tag、GitHub Release、npm publish 或外部目录 PR；这些是在本机无法代为完成的发布步骤。完成它们后，本页同源 API 适配层即可直接触发市场安装新包。
+> **发布状态（2026-12-25）**：GitHub Release `v0.4.0` 已发布，包含 `dsh-generic-workflow-0.4.0.tgz`、浮动名 `dsh-generic-workflow.tgz`、校验和与 manifest。上游原目录条目的 `tarball` 曾固定在 `.../releases/download/v0.3.0/dsh-generic-workflow-0.3.0.tgz`；已提交 awesome-dsh-plugin PR，将该条目更新为浮动 URL 并同步中英描述。PR 合并并重建目录/缓存前，旧市场安装可能仍看不到新版或仍显示固定来源；npm registry 包未发布，真实线上 dshmarket Apply 仍需在上游目录生效后用市场管理的旧安装独立验收。
 
 本仓库提供 [`docs/RELEASE_CHECKLIST_0.4.0.md`](RELEASE_CHECKLIST_0.4.0.md) 与 `npm run release:pack` 来生成和核对发布物。
 
@@ -65,5 +65,5 @@
 
 - **已在本机 live DSH Desktop `0.3.0-rc.2` 实测**：源码以 `link:E:\Work\dsh-generic-workflow` 挂载；通过 DSH 的 `plugin_manager set_plugin(enabled:true)` 重新组合后 Host 版本显示 `0.4.0`；Client HMR 注册的 `conversation.input.left` 槽 occupant `generic-workflow-run-completed` 活跃。用临时合法配方真实显示开关；“新会话”中实际点击开→关，`chat-mode.json` 相应写入/清空；开启状态下再次重新组合插件，界面和持久状态仍保持开启（重建后仍为蓝色 ON）；删除临时配方后开关自动消失。测试配方、状态文件随后已清理。未向模型发送测试消息，因此没有消耗模型 token 验证模型遵循提示词的行为；提示词组装/规则/隐藏/边界由自动测试覆盖。
 - **已用同形 fake HTTP 响应自动测试**：capability 发现、状态检查、只发送包名的 POST、轮询、热/重启/版本不一致/失败/取消/回滚超时/临时断连、回滚成功与拒绝、非受信端点拒绝、无凭据头。
-- **未能在真实 dshmarket 上执行线上 Apply**：当前 desktop profile 的市场未被安装，且本包尚未发布到 npm 或更新到的 Release/目录。真实市场端到端需完成上面的外部发布步骤；这里不把 fake 测试或本地 link 重载写成已在线更新。
+- **未能在真实 dshmarket 上执行线上 Apply**：当前 desktop profile 的市场未被安装；GitHub Release/浮动资产已上线，但 npm 包未发布且上游目录 PR 仍待审核合并。真实市场端到端需以上上游状态生效后，在市场管理的旧安装上验收；这里不把 fake 测试或本地 link 重载写成已在线市场更新。
 - 本机 GitHub API 经 PowerShell/内置 TLS 的证书链可能失败（0.3.0 实测为 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`）；页面会保留原有可操作错误，不降级为不安全下载。Node `npm` 可访问 npm registry 不代表能发布：`npm whoami` 为 `ENEEDAUTH`，没有发布凭据。

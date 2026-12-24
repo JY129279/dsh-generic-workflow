@@ -24,7 +24,7 @@
 - **配方与产品不会被热更新触碰**：0.4.0 无安装脚本、启动迁移、清理逻辑；更新路径只替换插件包文件，偏好独立在 DSH_HOME。`test/chat-mode.test.mjs` 用真实引擎创建配方、完成运行并发布产品，记录整个工作区 SHA-256；模拟插件实例卸载/重建后所有既存配方、运行产物、发布副本逐字节一致，`outputs` 仍可预览、旧配方仍可再次运行生成独立新产品。旧 v0.1–0.3 state/产物读取代码保持不变。
 - **最终离线验证**（本次实际执行，输出以交付总结为准）：`npm run check`、`npm test` **66 项通过 / 0 失败 / 0 跳过**（原 57 + 新 9）、`npm run demo`、`npm run benchmark`、`npm run release:pack`；解包核对 tarball 版本/内容/校验和无缓存文件。
 - **live DSH Desktop 0.3.0-rc.2 实测**：当前工作副本经 `link:` 挂载。`plugin_manager set_plugin(include:generic-workflow, enabled:true)` 重新组合后 Host 报告 `0.4.0`，Client HMR 在 `conversation.input.left` 出现活跃 occupant。用临时 agent-only 配方验证：当前对话出现开关并显示 `1 个可用`；打开“新会话”，实际点击开关 ON（蓝色/滑块右移/主题 token），`$DSH_HOME/generic-workflow/chat-mode.json` 写入该会话 `enabled:true`；再次重新组合仍显示 ON；点击 OFF 后状态清空；删除临时配方后 3 秒轮询内整个开关消失。临时配方/状态随后清理。没有向模型发送测试消息，未消耗模型 token 验证实际路由回复。
-- **未在真实线上 dshmarket Apply**：本机 desktop profile 的 dshmarket `installed:false`，公开最新 Release 仍 v0.3.0，npm 无登录，且本机目录缓存中本插件 tarball 为固定旧版资产；dshmarket 源码表明固定旧版条目不构成可自动更新来源。因此线上市场更新仍需发布 Release + 更新上游目录为浮动资产（或发布 npm 包）；实际市场 API 适配以同形 fake 响应覆盖成功/热刷新/重启/失败/取消/回滚/版本不匹配/忙/超时/临时断连/非法端点，未把 fake 结果当成线上成功。详见 `docs/HOT_UPDATE.md`。
+- **未在真实线上 dshmarket Apply**：本机 desktop profile 的 dshmarket `installed:false`，未执行真实市场 Apply。0.4.0 已发布 GitHub Release v0.4.0（含版本化/浮动名 tgz、校验和与 manifest），并已向上游 awesome-dsh-plugin 提交目录更新 PR，把原来固定的 v0.3.0 tarball 改为 `releases/latest/download/dsh-generic-workflow.tgz`；npm 包未发布，目录 PR 需维护者审核合并及索引刷新。实际市场 API 适配以同形 fake 响应覆盖成功/热刷新/重启/失败/取消/回滚/版本不匹配/忙/超时/临时断连/非法端点，未把 fake 结果当成线上成功。详见 `docs/HOT_UPDATE.md`。
 
 ## [0.3.0] - 2026-12-23
 
