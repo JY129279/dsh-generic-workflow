@@ -5,7 +5,7 @@
 import { createGenericWorkflowTool } from './src/tool.js'
 import { normalizePluginConfig } from './src/config.js'
 import { registerUiRoutes } from './src/ui-server.js'
-import { createChatController } from './src/chat-mode.js'
+import { createRunConsole } from './src/ui-runner.js'
 
 export const name = 'generic-workflow'
 // sessionProjections is read opportunistically for usage; it is not a hard
@@ -21,18 +21,19 @@ export function apply(ctx, config = {}) {
   // sections keep historical defaults, so an unconfigured row is unchanged.
   const pluginConfig = normalizePluginConfig(config)
   ctx.tools.register(createGenericWorkflowTool(ctx, pluginConfig))
-  // Conversation-scoped switch for finished recipes. It only reads workspace
-  // recipes and stores its tiny preference under DSH_HOME; no workspace
-  // recipe, run or product is modified when the plugin loads or hot-reloads.
-  const chat = createChatController({ ctx, pluginConfig })
+  // Composer run console: starts finished recipes through the durable engine,
+  // queues a generated follow-up for the current agent at its paused step,
+  // and projects real run progress. It only stores small run ids under
+  // DSH_HOME; plugin loading/hot reload never rewrites recipes or products.
+  const runs = createRunConsole({ ctx, pluginConfig })
   if (typeof ctx.effect === 'function') {
-    ctx.effect(() => () => chat.dispose(), 'generic-workflow.chat-mode')
+    ctx.effect(() => () => runs.dispose(), 'generic-workflow.run-console')
   }
   // The HTTP UI API exists only in compositions with DSH's authenticated
   // connection seam (Web/Desktop); headless/CLI usage keeps working without it.
   if (typeof ctx.inject === 'function') {
     ctx.inject(['connection'], (uiCtx) => {
-      registerUiRoutes(uiCtx, { ctx, config: pluginConfig, chat })
+      registerUiRoutes(uiCtx, { ctx, config: pluginConfig, runs })
     })
   }
 }

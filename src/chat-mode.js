@@ -163,6 +163,7 @@ export function loadReadyWorkflows(workspace, pluginConfig = {}) {
         description: cleanInline(workflow.description ?? '', 240),
         inputs,
         stepCount: workflow.steps.length,
+        steps: workflow.steps.map((step) => ({ id: step.id, type: step.type })),
       })
     } catch {
       skipped.push({ name, code: 'WORKFLOW_INVALID' })

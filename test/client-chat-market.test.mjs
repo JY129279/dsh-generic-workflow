@@ -258,27 +258,95 @@ test('market rollback uses the advertised endpoint and never claims success with
   assert.equal(noFeature.calls.length, 1)
 })
 
-test('conversation switch client hides without confirmed finished recipes and exposes accessible on/off bilingual copy', async () => {
+test('run dock client hides without confirmed finished recipes, types form inputs, and exposes progress and bilingual copy', async () => {
   const internals = await loadClient()
-  const visible = internals.chatToggleVisible
+  const visible = internals.runDockVisible
   assert.equal(visible(null), false)
   assert.equal(visible({ visible: false, workflows: [] }), false)
   assert.equal(visible({ visible: true, workflows: [] }), false, 'visible flag without any workflow must still hide')
   assert.equal(visible({ visible: false, workflows: [{ name: 'digest' }] }), false)
   assert.equal(visible({ visible: true, workflows: 'not-an-array' }), false)
   assert.equal(visible({ visible: true, workflows: [{ name: 'digest' }] }), true)
-  // With no live session (and therefore no loaded visible state) the component renders nothing at all.
-  assert.equal(internals.GenericWorkflowChatToggle({ sessionId: '' }), null)
-  assert.equal(internals.GenericWorkflowChatToggle({}), null)
-  for (const key of ['chatSwitchLabel', 'chatOff', 'chatOn', 'chatCount', 'chatHint', 'chatToggleFailed', 'marketTitle', 'marketApply']) {
+  assert.equal(internals.isRunActive({ status: 'running' }), true)
+  assert.equal(internals.isRunActive({ status: 'awaiting_agent' }), true)
+  assert.equal(internals.isRunActive({ status: 'completed' }), false)
+  assert.equal(internals.isRunActive(null), false)
+  // With no live session (and therefore no loaded visible state) the dock renders nothing at all.
+  assert.equal(internals.GenericWorkflowRunDock({ sessionId: '' }), null)
+  assert.equal(internals.GenericWorkflowRunDock({}), null)
+  assert.equal(internals.displayDefault('brief'), 'brief')
+  assert.equal(internals.displayDefault(''), '""')
+  assert.equal(internals.displayDefault(2), '2')
+  assert.equal(internals.displayDefault(false), 'false')
+  const workflow = {
+    name: 'typed',
+    inputs: [
+      { name: 'title', type: 'string', required: true },
+      { name: 'count', type: 'integer', required: false },
+      { name: 'ratio', type: 'number', required: false },
+      { name: 'flag', type: 'boolean', required: false },
+      { name: 'note', type: 'string', required: false },
+      { name: 'token', type: 'string', required: false, secret: true },
+    ],
+  }
+  const built = internals.buildWorkflowInputs(workflow, { title: 'Weekly', count: '3', ratio: '1.5', flag: 'true', note: '', token: '  ' })
+  assert.equal(built.ok, true)
+  assert.deepEqual(JSON.parse(JSON.stringify(built.inputs)), { title: 'Weekly', count: 3, ratio: 1.5, flag: true })
+  const required = internals.buildWorkflowInputs(workflow, { title: '   ' })
+  assert.equal(required.ok, false)
+  assert.equal(required.code, 'INPUT_REQUIRED')
+  assert.equal(required.field, 'title')
+  assert.match(required.error, /title/)
+  for (const [field, raw] of [['count', '1.5'], ['count', 'abc'], ['ratio', 'NaN'], ['flag', 'maybe']]) {
+    const invalid = internals.buildWorkflowInputs(workflow, { title: 'Weekly', [field]: raw })
+    assert.equal(invalid.ok, false)
+    assert.equal(invalid.code, 'INPUT_INVALID')
+    assert.equal(invalid.field, field)
+  }
+  for (const key of ['runBrand', 'runSelect', 'runStart', 'runStartingShort', 'runRunningShort', 'runAgain', 'runRetry', 'runHoverHint', 'runInputsTitle', 'runStepsTitle', 'runWaitingModel', 'runCompleted', 'runFailed', 'runIsolationHint', 'runToastDone', 'runToastFailed', 'runToastCancelled', 'runDismiss', 'runCancel', 'runCancelling', 'runCancelled', 'runStepCancelled', 'runCancelHint', 'marketTitle', 'marketApply']) {
     assert.equal(typeof internals.zh[key], 'string')
     assert.equal(typeof internals.en[key], 'string')
     assert.ok(internals.zh[key].length > 0 && internals.en[key].length > 0)
   }
+  const tr = key => internals.zh[key] ?? key
+  const requiredHint = internals.inputUsageHint({ name: 'week', type: 'string', required: true, description: 'ISO周标识，例如 2026-W52' }, tr)
+  assert.match(requiredHint, /^week — string · 必填/)
+  assert.match(requiredHint, /ISO周标识，例如 2026-W52/)
+  assert.match(requiredHint, /使用提示：必填，请输入后点“运行”；留空不会启动。/)
+  const optionalHint = internals.inputUsageHint({ name: 'batch', type: 'integer', required: false, default: 3, description: '批次编号' }, tr)
+  assert.match(optionalHint, /batch — integer · 可选/)
+  assert.match(optionalHint, /默认: 3/)
+  assert.match(optionalHint, /使用提示：可选/)
+  const secretHint = internals.inputUsageHint({ name: 'token', type: 'string', required: false, secret: true, default: 'HIDDEN', description: '访问令牌' }, tr)
+  assert.match(secretHint, /· secret/)
+  assert.ok(!secretHint.includes('HIDDEN'))
+  assert.ok(!secretHint.includes('默认:'))
+  assert.match(secretHint, /不会回显/)
+  const stepHint = internals.stepUsageHint({ index: 2, id: 'think', type: 'agent', status: 'failed', attempts: 2, durationMs: 123, error: { code: 'SUBAGENT_FAILED', message: 'child stopped' } }, tr)
+  assert.match(stepHint, /^2\. think \(agent\) — 失败/)
+  assert.match(stepHint, /尝试次数: 2/)
+  assert.match(stepHint, /耗时: 123 ms/)
+  assert.match(stepHint, /SUBAGENT_FAILED: child stopped/)
   const code = await readText(projectRoot, 'client.js')
-  assert.match(code, /conversation\.input\.left/)
-  assert.match(code, /role: 'switch'/)
-  assert.match(code, /data-generic-workflow-chat/)
+  assert.match(code, /conversation\.input\.dock/)
+  assert.match(code, /data-generic-workflow-run-button': 'run'/)
+  assert.match(code, /data-generic-workflow-run-button': 'cancel'/)
+  assert.match(code, /data-generic-workflow-run-dock/)
+  assert.match(code, /data-generic-workflow-run-panel/)
+  assert.match(code, /data-step-status/)
+  assert.match(code, /data-generic-workflow-run-toast/)
+  assert.match(code, /inputActions\?\.notify/)
+  assert.match(code, /title: usage/)
+  assert.match(code, /title: stepHint/)
+  assert.match(code, /title: cancelTitle/)
+  assert.match(code, /title: selectTitle/)
+  assert.match(code, /title: runTitle/)
+  assert.match(code, /title: tr\('saveHint'\)/)
+  assert.match(code, /title: tr\('marketApplyHint'\)/)
+  assert.match(code, /onMouseEnter:/)
+  assert.match(code, /\/run\/status\?sessionId=/)
+  assert.match(code, /\/run\/start/)
+  assert.match(code, /\/run\/cancel/)
   assert.match(code, /marketCheckStatus/)
   assert.ok(!code.includes('authorization'), 'browser market adapter sends no credential headers')
 })

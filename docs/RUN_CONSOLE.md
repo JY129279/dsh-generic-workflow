@@ -1,0 +1,108 @@
+# 工作流运行控制台（0.5.0）
+
+0.5.0 把 0.4.0 输入框工具行里的小开关，升级为**输入框卡片上方的一条运行控制台**。运行操作使用明确的 **▶ 运行按钮**，旁边提供 **■ 取消按钮**；它不再只是给主对话加一段路由提示，而是可以真正选择、启动、取消已完成配方，实时显示步骤和进度，并在完成时直接向用户提示和展示产品。
+
+## 界面与交互
+
+- **位置**：`conversation.input.dock`（输入框卡片上方，与原生任务/队列 dock 同一区域），id `generic-workflow-run-dock`，order `10`。宽度沿用 DSH composer/dock 的 CSS 变量与主题 token，不再挤占权限、模型选择器所在的一行。
+- **条件显示**：当前 live 会话的工作区没有任何“结构完整的已完成配方”时，组件直接返回 `null`，不占位。坏 JSON、缺模板、未完成配方不会出现。
+- **空闲时一行**：`● 工作流 [选择配方 ▾]   N 个已完成 · 悬停查看输入与步骤   [▶ 运行] [■ 取消] ▾`
+  - 带箭头的选择框切换有限配方；原生 `<select>` 支持键盘、触屏。
+  - **▶ 运行是普通按钮**（`<button type="button">`，带 `aria-label`/`title`），不再是开关/滑块。空闲时点击即开始运行所选配方；运行时按钮禁用。完成后文案为“再次运行”，失败或取消后为“重新运行”。
+  - **■ 取消按钮**始终在运行按钮旁；空闲/完成时禁用置灰，启动中或运行中可用。点击后变为“取消中…”，并调用 `POST /api/generic-workflow/ui/run/cancel`。取消只中止该工作流自己的启动 controller / 隔离子智能体，不触碰主智能体或主对话。
+  - `▾` 可固定/收起详情；鼠标移入整条控制台或聚焦任意输入框时详情展开并保持可编辑，移出后若未固定则收起。
+- **悬停/展开详情**：显示所选配方描述、真正的输入表单和全部步骤（序号、id、type、状态）。
+  - 输入按配方声明的类型转换：`string`、`number`、`integer`、`boolean`；`secret` 使用密码输入框且不回显。
+  - 必填项为空会在前端提示具体字段，不发送启动请求；非法数字/整数/布尔值也在前端拦截，后端引擎仍再校验一遍。
+  - 可选项留空会被省略，由配方默认值生效。
+  - 密码字段不进入 UI 的提示、进度或 toast。
+- **运行时**：选择器、输入、运行按钮禁用；取消按钮启用。一行显示进度条 + `##%` + 已完成/总步骤 + 当前阶段，例如 `62% · 2/4 步 · 智能体待命 think`。后端轮询真实 run 状态，每 650ms 刷新；详情自动展开，逐项显示每步 `○ 等待 / ● 进行中或智能体待命 / ✓ 已完成 / ✕ 失败 / ⊘ 已取消`，失败步骤显示错误码与消息。底部注明“独立智能体执行 · 不改动当前对话上下文”。
+- **完成时直接提示用户**：
+  - 当 Host 观察到同一个 runId 从活动状态进入 `completed`，控制台自动展开产品区，显示绿色 toast，例如 `account-review · 已完成 · 4/4 步 · 100% · report.md · review.json`，同时通过 DSH 的 `inputActions.notify('info', …)` 显示宿主内通知。
+  - 产品区显示该 run 在 durable state 登记的最终文件与发布目录（已发布时标注发布位置，否则说明保存在运行目录）。
+  - 失败进入 `failed` 时用红色提示显示真实失败步骤/错误码；不伪装成功。
+  - 点击取消后进入 `cancelled`：活动步骤标为 `⊘ 已取消`，不再算活动进度，只显示已完成步骤的比例；toast/DSH 通知显示“已取消”。可重新运行创建全新 run；旧取消 run 与已产生内容保留，不覆盖、不伪造完成。取消状态写入 `ui-runs.json` 的 `cancelled` 标记，Host 重载后仍显示已取消。
+  - toast 可手动关闭；选择其他配方或开始新运行时清除旧提示。
+
+### 鼠标悬停使用提示（已审查补齐）
+
+所有容易误解或可能被截断的位置都有原生 `title` 悬停说明，并保留 `aria-label`：
+
+- 整条控制台/“工作流”标题：说明“选配方、填必填项、点运行；悬停看输入和步骤”；空闲右侧文字也保留可见的悬停提示。
+- 配方选择器：悬停显示当前配方名称、完整描述和“点击切换、运行时不能切换”。
+- **▶ 运行**：悬停说明当前动作（立即运行/再次运行新建且不覆盖旧产品/运行中禁用请点取消）、隔离执行不改主对话，以及当前进度。
+- **■ 取消**：可用时说明只取消当前工作流启动或隔离子智能体，不影响主智能体/主对话/草稿；禁用时说明当前没有可取消的运行。
+- 详情箭头：说明固定/收起及输入聚焦保持展开的行为。
+- **每个输入字段**（行、标签、说明、输入框/下拉框统一 `title`）：完整显示 `名称 — 类型 · 必填/可选 · secret?`、配方原始描述（不再单行省略，允许换行）、非 secret 默认值，以及使用提示：必填留空不会启动；可选留空使用默认或省略；secret 不回显在界面提示/进度/toast。
+- 进度文字：说明进度来自真实状态，并附当前阶段/步骤。
+- **每个步骤行**：显示序号、id、type、真实状态；有 attempts、耗时/已耗时时显示，失败时附错误码与消息。
+- 最终产品区：说明来自本次登记的最终文件与发布位置，悬停列出完整文件名和目录。
+- 设置页主要操作也补齐：保存、放弃修改、检查更新、DSH 原生更新、市场热更新、回滚、刷新已完成文件、预览文件。原有可见说明全部保留。
+
+## 点击运行后发生什么
+
+1. 浏览器调用插件自己的认证同源路由 `POST /api/generic-workflow/ui/run/start`，只带 `sessionId`、所选 `workflow` 与已校验类型的 `inputs`。
+2. Host `createRunConsole` 解析当前 live 会话的工作目录，确认配方仍在本次“已完成”目录中，**直接调用与工具相同的 durable engine `startRun`**。本地步骤（collect/command/render/write 等）立即真实执行；`ask` 没有交互审批回调仍然 fail-closed，`deny` 仍然拒绝，绝不放宽策略。
+3. `startRun` 暂停在唯一的 `agent` 步骤时，Host 启动一个**独立的 DSH 原生隔离子智能体**：
+   - `ctx.subagents.startActivation({provider:'spawn', parent:当前会话 agent, delivery:'caller', maxDepth:0, outputSchema:{result:string}, prompt:隔离提示+该步骤的真实受限提示})`；
+   - 新子会话、不继承主对话历史；只处理这一工作流步骤；不能递归委托；没有主对话完成通知；
+   - 子智能体只返回结构化 `{result: string}`；Host 再校验非空与 `MAX_RESULT_BYTES`，然后调用同一个 `submitRun({workspace,runId,result})`，后续本地步骤与发布继续执行。
+4. UI 的 650ms 轮询读取同一 run 的真实状态；完成事件来自 durable state，不依赖模型在对话里自报。
+
+### 为什么不向主智能体发消息
+
+0.4.0 的尝试是把提示说给主对话模型，让主模型调用工具；这会把工作流指令放进主对话上下文。0.5.0 明确改为：
+
+- **不调用 `agent.followup()` / `steer()` / `inject()` 向主对话发送工作流指令**；
+- 不向主智能体写入 user-role 消息、不追加系统提示、不修改它的草稿、不会取消/抢占正在运行的回合；
+- 主智能体正在处理别的任务时，工作流子智能体独立并发运行，互不阻塞；完成通知只走 UI toast / DSH composer notice，产品列表由 Host durable state 投影，不进入模型上下文；
+- 子智能体仅作为 DSH 原生 subagent 记录存在，不继承父会话 transcript，只把短结构化结论交给 Host 用于 `submit`，不把子会话内容回灌主对话；
+- 主对话的草稿、消息、工具调用与上下文均保持原样。自动测试断言 fake 主 agent 的 `followup` 调用次数始终为 `0`，唯一 native activation 的 `parent` 用于 DSH 归属与权限继承，未向其投递任何消息。
+
+这比“向正在运行的智能体追加一条用户命令”更克制：追加到主对话的指令必然改变上下文或插入待办，所以这里把执行和通知都隔离在独立子智能体与 UI 层。
+
+## 真实进度口径
+
+`summarizeRunState(state)` 只投影 engine `state.json` 的非敏感字段：
+
+- 每步：序号、id、type、status、attempts、开始/完成时间、运行中 `elapsedMs` 或完成 `durationMs`、脱敏错误码/短消息；
+- `completedSteps` 只统计 `status === 'completed'` 的真实步骤；
+- `activeStepId` 是当前 `running` 或 `awaiting_agent` 步骤；
+- `percent = floor((completedSteps + 0.5 * (存在活动步骤 ? 1 : 0)) / totalSteps * 100)`；活动步骤给半步“进行中”视觉进度，不冒充已完成。非 completed 状态最高显示 99%，`completed` 才显示 100%；
+- `failedSteps` 统计真实失败步骤；失败在 agent 步骤之前时不会启动隔离子智能体；
+- `outputs` 只暴露最终文件相对路径（最多 20）、发布状态和目录；不输出输入值、secret、agent 提示原文、原始 stdout/stderr 或完整 state。
+
+隔离子智能体启动失败、结果为空/过大或原生 `spawn` 不可用时，投影把该 run 标为失败并带可读错误码（例如 `AGENT_WORKER_INTERRUPTED`），不会假装完成，也不会退回污染主上下文的方式。用户可重新运行生成新的 run。
+
+## 隔离执行提示词
+
+下面是 Host 发给独立子智能体的外层提示（代码见 `src/ui-runner.js` 的 `buildDetachedAgentPrompt`）；`<真实步骤提示>` 是 engine 写到 `agent-prompt.md` 的受限提示：
+
+```text
+你是“通用工作流”为一次本地运行单独启动的隔离执行智能体。
+你只负责完成下面的工作流步骤；不要调用任何工具，不要向用户提问，不要引用或修改任何主对话内容，也不要复述这段说明。
+运行标识：工作流 `<workflow>`，步骤 `<stepId>`，runId `<runId>`（仅用于标识，除非原任务要求，否则不要写入答案）。
+
+只返回符合约定 schema 的结构化结果：{"result":"<最终答案>"}。
+`result` 必须是原任务要求的最终答案文本，不能为空；不要包含 Markdown 代码围栏或额外解释。
+
+--- 工作流步骤提示开始 ---
+<真实步骤提示>
+--- 工作流步骤提示结束 ---
+```
+
+对应输出 schema 固定为 `{type:"object", additionalProperties:false, required:["result"], properties:{result:{type:"string"}}}`。它不要求子智能体调用 `generic_workflow`，也不会把任何“status/submit”命令写进父对话。
+
+## Host API 与持久化
+
+- `GET /api/generic-workflow/ui/run?sessionId=…`：返回 `{visible, workflows:[{name,description,inputs,steps}], run}`。`run` 来自按会话保存的最后 runId + durable engine state。
+- `POST /api/generic-workflow/ui/run/start`：仅接受对象 `{sessionId,workflow,inputs?}`；固定 JSON 大小上限；非法会话/配方/输入返回明确错误码。活动 run 或正在启动时返回 `RUN_IN_PROGRESS` / `RUN_START_IN_PROGRESS`，不会并发创建重复 run。
+- `GET /api/generic-workflow/ui/run/status?sessionId=…&runId=…`：返回该会话登记的 run 进度；不读取任意路径。
+- `POST /api/generic-workflow/ui/run/cancel`：只接受 `{sessionId,runId?}`。启动中的本地步骤通过该次启动的 AbortController 取消；等待/运行隔离子智能体时只 abort 对应 native activation。取消不会向主 agent 发任何消息，也不会取消主对话回合；对已终态 run 是安全的 no-op。
+- `$DSH_HOME/generic-workflow/ui-runs.json` 只保存 `{version,plugin,sessions:{sessionId:{runId,workflow,startedAt}}}`，不保存输入、secret、提示或产品内容。热更新后新实例读回 runId 并继续投影完成状态；运行中的隔离子 worker 若因 Host 重载被中止，run 明确标为 `AGENT_WORKER_INTERRUPTED`，不静默伪造成功。
+- 0.4.0 的 `chat-mode.json`/旧 chat 路由不再由入口启用，也不会自动注入旧提示。
+
+## 边界与尚未做真机点击的部分
+
+- 自动测试 71 项覆盖：真实 `startRun` + fake 原生 subagent activation 的结构化结果提交与最终产品、等待/完成进度、隔离 prompt、无主对话 followup、失败/审批 fail-closed、取消只 abort 隔离子任务并投影 `cancelled`/持久化/允许新 run、热更新状态读取、类型转换、路由校验和 UI 按钮/取消/隐藏/进度/通知标记。
+- 本轮在 live DSH Desktop 上实际观察到新 dock 以单行显示在输入框上方（包括另一个正在使用的会话），Client HMR 注册活跃；由于用户当时正在同一桌面应用中编辑其他会话草稿，未在 live 主对话上点击运行或注入消息，也未执行真实付费模型的隔离子智能体调用。原生 `ctx.subagents.startActivation` 的父会话/结构化结果契约按安装版 DSH `0.3.0-rc.2` 源码核对（`dsh-subagent/src/index.ts`、`activation.ts`、`child-agent.ts`）；真实 provider 计费/输出质量仍建议在独立测试会话验收。

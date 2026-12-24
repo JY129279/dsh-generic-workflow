@@ -2,7 +2,7 @@
 import { FlowError } from './errors.js'
 import { normalizeOutputSettings } from './outputs.js'
 
-export const PLUGIN_VERSION = '0.4.0'
+export const PLUGIN_VERSION = '0.5.0'
 export const PLUGIN_NAME = 'dsh-generic-workflow'
 export const COMMAND_DECISIONS = ['allow', 'ask', 'deny']
 export const SUBAGENT_MAX_COUNT_LIMIT = 4

@@ -12,7 +12,7 @@ const exampleWorkspace = fileURLToPath(new URL('../examples/reading-digest/', im
 test('bundle manifest, Cordis patch, locale metadata, detail document, and original artwork are well formed', async () => {
   const pkg = await readJsonFile(path.join(projectRoot, 'package.json'))
   assert.equal(pkg.name, 'dsh-generic-workflow')
-  assert.equal(pkg.version, '0.4.0')
+  assert.equal(pkg.version, '0.5.0')
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.exports['.'], './index.js')

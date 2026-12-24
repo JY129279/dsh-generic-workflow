@@ -112,12 +112,78 @@ window.__ModuleLoader__.load({
       filesTruncated: '预览已按字节上限截断；完整内容保留在上面显示的受控路径。',
       filesGenerated: '生成时间',
       filesSize: '大小',
-      chatSwitchLabel: '运行已完成的工作流',
-      chatOff: '已关闭',
-      chatOn: '已开启',
-      chatCount: '个可用',
-      chatHint: '开启后，助手会在本轮优先匹配并运行当前工作区已制作完成的工作流；没有可用配方时本开关自动隐藏。',
-      chatToggleFailed: '切换失败，请重试。',
+      runBrand: '工作流',
+      runSelect: '选择已完成的工作流',
+      runReady: '个已完成',
+      runHoverHint: '悬停查看输入与步骤',
+      runShowDetails: '展开工作流详情',
+      runHideDetails: '收起工作流详情',
+      runStart: '运行',
+      runStartingShort: '启动中',
+      runRunningShort: '运行中',
+      runAgain: '再次运行',
+      runRetry: '重新运行',
+      runHintIdle: '点击开关立即运行所选工作流；悬停可查看输入和步骤。',
+      runStarting: '正在启动并执行本地步骤…',
+      runSteps: '步',
+      runCompleted: '完成',
+      runFailed: '失败',
+      runWaitingModel: '智能体待命',
+      runStepRunning: '进行中',
+      runStepAwaiting: '智能体待命',
+      runStepCompleted: '已完成',
+      runStepFailed: '失败',
+      runStepPending: '等待',
+      runInputsTitle: '运行参数',
+      runStepsTitle: '步骤进度',
+      runNoInputs: '此工作流无需输入，点击运行即可。',
+      runRequired: '必填',
+      runOptional: '可选',
+      runDefault: '默认',
+      runUseDefault: '留空使用默认值',
+      runSecretPlaceholder: '输入敏感值（不会回显）',
+      runRequiredMissing: '请先填写必填参数：',
+      runInvalidInput: '输入格式不正确：',
+      runStartFailed: '启动失败',
+      runPollWarning: '进度读取暂时失败，将自动重试。',
+      runDescFallback: '（无描述）',
+      runOutputs: '最终产物',
+      runPublished: '已发布到',
+      runDefaultDir: '保存在运行目录',
+      runNoOutputs: '尚未登记最终文件',
+      runToastDone: '已完成',
+      runToastFailed: '运行失败',
+      runDismiss: '关闭提示',
+      runIsolationHint: '独立智能体执行 · 不改动当前对话上下文',
+      runCancel: '取消',
+      runCancelling: '取消中…',
+      runCancelled: '已取消',
+      runStepCancelled: '已取消',
+      runCancelHint: '取消当前工作流运行；不会影响主智能体或主对话。',
+      runToastCancelled: '已取消',
+      runConsoleHint: '已完成工作流运行控制台：选择配方并填好必填项，再点“运行”；鼠标悬停可查看输入和步骤说明。',
+      runSelectHint: '点击切换已完成配方。运行时不能切换。',
+      runProgressHint: '进度来自真实运行状态；鼠标悬停可查看输入与每一步明细。',
+      runRunHintIdle: '点击立即运行所选工作流：先执行本地步骤，需要模型时由独立智能体待命完成。不会改动当前主对话或上下文。',
+      runRunHintAgain: '再次运行会创建一个新 run，不覆盖旧配方和旧产品。',
+      runRunHintDisabled: '当前工作流正在运行；如需停止请点“取消”。',
+      runCancelHintActive: '只取消当前工作流自己的启动或隔离子智能体，不会取消主智能体，也不会改动主对话或草稿。',
+      runCancelHintIdle: '当前没有可取消的运行；只有启动中或运行中可用。',
+      runDetailsHint: '固定或收起说明面板；聚焦输入框时会自动保持展开。',
+      runFieldHintRequired: '使用提示：必填，请输入后点“运行”；留空不会启动。',
+      runFieldHintOptional: '使用提示：可选，留空会省略或使用配方默认值。',
+      runFieldHintSecret: '使用提示：敏感值只用于本次运行，不会回显在界面提示、进度或 toast 中。',
+      runAttempts: '尝试次数',
+      runDuration: '耗时',
+      runOutputsHint: '最终产品来自本次运行登记的文件；发布位置由配方或插件设置决定。',
+      saveHint: '把当前草稿保存到 DSH profile；没有修改或校验未通过时不可保存。',
+      resetHint: '放弃未保存的修改，恢复为已加载的配置。',
+      checkHint: '查询公开 GitHub Release 与插件市场的版本信息；只检查，不会自动安装或修改当前安装。',
+      nativeApplyHint: '仅对 DSH 原生 registry 安装可用：由 DSH 校验、安装、热重载并在失败时恢复旧版本。',
+      marketApplyHint: '由 dshmarket 公开更新 API 校验、安装并热重载；本页只发送包名，不自行下载或覆盖运行中代码。',
+      rollbackHint: '仅在插件市场声明该操作可回滚时可用；由市场恢复上一版本，不会触碰工作区配方或产品。',
+      refreshOutputsHint: '重新读取所选工作区已完成工作流的最终文件元数据。',
+      previewFileHint: '查看该最终文件的有界脱敏预览；只在完成并登记的文件中读取。',
       marketTitle: '插件市场热更新',
       marketProbing: '正在探测插件市场…',
       marketUnavailable: '当前未启用提供更新 API 的 dshmarket，或本安装不在其管理范围内；仍可使用上面的 DSH 原生更新。',
@@ -225,12 +291,78 @@ window.__ModuleLoader__.load({
       filesTruncated: 'The preview was truncated at the byte limit; the full content stays at the controlled path shown above.',
       filesGenerated: 'Generated',
       filesSize: 'Size',
-      chatSwitchLabel: 'Run completed workflows',
-      chatOff: 'Off',
-      chatOn: 'On',
-      chatCount: 'ready',
-      chatHint: 'When on, the assistant matches and runs workflows already finished in this workspace. The switch hides itself when no finished recipe is available.',
-      chatToggleFailed: 'Could not change the switch. Try again.',
+      runBrand: 'Workflows',
+      runSelect: 'Choose a finished workflow',
+      runReady: 'finished',
+      runHoverHint: 'Hover for inputs and steps',
+      runShowDetails: 'Show workflow details',
+      runHideDetails: 'Hide workflow details',
+      runStart: 'Run',
+      runStartingShort: 'Starting',
+      runRunningShort: 'Running',
+      runAgain: 'Run again',
+      runRetry: 'Run again',
+      runHintIdle: 'Flip the switch to run the selected workflow now; hover for inputs and steps.',
+      runStarting: 'Starting and running local steps…',
+      runSteps: 'steps',
+      runCompleted: 'Done',
+      runFailed: 'Failed',
+      runWaitingModel: 'standby agent',
+      runStepRunning: 'running',
+      runStepAwaiting: 'standby agent',
+      runStepCompleted: 'done',
+      runStepFailed: 'failed',
+      runStepPending: 'pending',
+      runInputsTitle: 'Inputs',
+      runStepsTitle: 'Steps',
+      runNoInputs: 'No inputs required. Flip the switch to run.',
+      runRequired: 'required',
+      runOptional: 'optional',
+      runDefault: 'default',
+      runUseDefault: 'Blank uses the default',
+      runSecretPlaceholder: 'Enter secret value (masked)',
+      runRequiredMissing: 'Fill in required inputs first: ',
+      runInvalidInput: 'Invalid input value: ',
+      runStartFailed: 'Could not start',
+      runPollWarning: 'Progress refresh failed temporarily; retrying automatically.',
+      runDescFallback: '(No description)',
+      runOutputs: 'Final outputs',
+      runPublished: 'published at',
+      runDefaultDir: 'saved in the run directory',
+      runNoOutputs: 'No final files registered yet',
+      runToastDone: 'completed',
+      runToastFailed: 'run failed',
+      runDismiss: 'Dismiss notice',
+      runIsolationHint: 'Isolated agent · current conversation context stays untouched',
+      runCancel: 'Cancel',
+      runCancelling: 'Cancelling…',
+      runCancelled: 'cancelled',
+      runStepCancelled: 'cancelled',
+      runCancelHint: 'Cancel this workflow run without affecting the main agent or conversation.',
+      runToastCancelled: 'cancelled',
+      runConsoleHint: 'Run console for finished workflows: choose a recipe, fill required inputs, then click Run. Hover for input and step help.',
+      runSelectHint: 'Click to switch between finished recipes. Switching is disabled while a run is active.',
+      runProgressHint: 'Progress comes from real run state. Hover for inputs and per-step details.',
+      runRunHintIdle: 'Click to run the selected workflow now: local steps start first and an isolated standby agent handles the model step. The current conversation and context stay untouched.',
+      runRunHintAgain: 'Running again creates a new run and never overwrites old recipes or products.',
+      runRunHintDisabled: 'This workflow is running. Click Cancel to stop it.',
+      runCancelHintActive: 'Cancels only this workflow launch or its isolated agent; the main agent, conversation and draft stay untouched.',
+      runCancelHintIdle: 'Nothing to cancel. Available only while starting or running.',
+      runDetailsHint: 'Pin or collapse the details panel. Focusing an input keeps it open.',
+      runFieldHintRequired: 'Usage: required. Enter a value before clicking Run; leaving it blank will not start.',
+      runFieldHintOptional: 'Usage: optional. Leave blank to omit it or use the recipe default.',
+      runFieldHintSecret: 'Usage: sensitive value used only for this run; never echoed in hints, progress or toasts.',
+      runAttempts: 'attempts',
+      runDuration: 'duration',
+      runOutputsHint: 'Final products come from files registered by this run; the publish location is set by the recipe or plugin settings.',
+      saveHint: 'Save the current draft to the DSH profile. Disabled when unchanged or invalid.',
+      resetHint: 'Discard unsaved edits and restore the loaded configuration.',
+      checkHint: 'Query public GitHub Release and Plugin Market version information. Check only; nothing is installed or changed automatically.',
+      nativeApplyHint: 'Available only for a native DSH registry install. DSH verifies, installs, hot reloads and restores the old version on failure.',
+      marketApplyHint: 'dshmarket verifies, installs and hot reloads through its public update API. This page sends only the package name and never downloads or overwrites running code.',
+      rollbackHint: 'Available only when the market reports this operation can roll back. The market restores the prior version without touching workspace recipes or products.',
+      refreshOutputsHint: 'Reload final-file metadata for completed workflows in the selected workspace.',
+      previewFileHint: 'View a bounded redacted preview of this registered final file.',
       marketTitle: 'Plugin Market hot updates',
       marketProbing: 'Probing the plugin market…',
       marketUnavailable: 'No dshmarket with the update API is active, or this install is outside its management. DSH native updates above remain available.',
@@ -286,13 +418,53 @@ window.__ModuleLoader__.load({
       meta: { display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', columnGap: 14, rowGap: 5 },
       code: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 12, color: C.secondary, overflowWrap: 'anywhere' },
       badge: { display: 'inline-flex', alignItems: 'center', borderRadius: 999, padding: '1px 9px', border: `1px solid ${C.border}`, color: C.secondary, fontSize: 12 },
-      chatRow: { display: 'inline-flex', alignItems: 'center', gap: 8, height: 28, padding: '0 2px', color: C.secondary, fontSize: 12, lineHeight: 1.4, whiteSpace: 'nowrap' },
-      chatShell: { display: 'inline-flex', alignItems: 'center', gap: 7, padding: 0, margin: 0, minWidth: 0, border: 'none', background: 'transparent', color: C.secondary, font: 'inherit', fontSize: 12, lineHeight: 1.4, whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none' },
-      chatTrack: { display: 'inline-flex', alignItems: 'center', flex: '0 0 auto', boxSizing: 'border-box', width: 34, height: 20, padding: 2, borderRadius: 999, border: `1px solid ${C.borderStrong}`, background: C.inset, transition: 'background 120ms ease, border-color 120ms ease' },
-      chatThumb: { display: 'block', width: 14, height: 14, borderRadius: '50%', background: C.secondary, transform: 'translateX(0)', transition: 'transform 120ms ease, background 120ms ease' },
-      chatText: { color: C.secondary, fontWeight: 500 },
-      chatBadgeOn: { color: C.brand, borderColor: C.brand },
-      chatError: { color: C.error },
+      runRoot: {
+        boxSizing: 'border-box', flex: 'none', margin: '0 auto', overflow: 'visible', color: C.primary, fontSize: 13, lineHeight: '20px',
+        width: 'calc(100% - var(--dsh-composer-side-clearance, 0px) - var(--dsh-composer-side-clearance, 0px) - var(--dsh-composer-dock-inset, 0px) - var(--dsh-composer-dock-inset, 0px) - var(--dsh-composer-dock-inset, 0px) - var(--dsh-composer-dock-inset, 0px))',
+        maxWidth: 'calc(var(--dsh-composer-card-max-width, 860px) - var(--dsh-composer-dock-inset, 0px) - var(--dsh-composer-dock-inset, 0px) - var(--dsh-composer-dock-inset, 0px) - var(--dsh-composer-dock-inset, 0px))',
+        background: 'var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1))', backdropFilter: 'var(--dsw-menu-backdrop-filter, none)',
+        boxShadow: 'var(--dsw-elevation-panel, none)', borderRadius: 'var(--dsw-radius-lg, 14px)', border: `1px solid ${C.border}`,
+      },
+      runRow: { display: 'flex', alignItems: 'center', gap: 9, minHeight: 36, padding: '5px 10px', boxSizing: 'border-box', minWidth: 0, whiteSpace: 'nowrap' },
+      runBrand: { display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none', fontWeight: 600, color: C.primary },
+      runDot: { display: 'inline-block', width: 7, height: 7, borderRadius: '50%', background: C.brand, boxShadow: `0 0 0 3px ${C.inset}` },
+      runSelectWrap: { position: 'relative', display: 'inline-flex', alignItems: 'center', minWidth: 0, maxWidth: 230, flex: '0 1 auto' },
+      runSelect: { appearance: 'none', WebkitAppearance: 'none', MozAppearance: 'none', background: C.inset, color: C.primary, border: `1px solid ${C.border}`, borderRadius: 999, padding: '3px 24px 3px 10px', font: 'inherit', fontSize: 13, fontWeight: 600, lineHeight: '18px', height: 26, maxWidth: '100%', minWidth: 0, cursor: 'pointer', outline: 'none', textOverflow: 'ellipsis' },
+      runChevron: { position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', fontSize: 10, color: C.tertiary },
+      runCount: { flex: 'none', color: C.tertiary, fontSize: 12 },
+      runSpacer: { flex: '1 1 auto', minWidth: 4 },
+      runProgress: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flex: '1 1 180px', minWidth: 0, overflow: 'hidden' },
+      runTrack: { display: 'flex', alignItems: 'stretch', flex: '0 1 140px', minWidth: 60, height: 7, borderRadius: 999, background: C.inset, border: `1px solid ${C.border}`, overflow: 'hidden', boxSizing: 'border-box' },
+      runFill: { display: 'block', height: '100%', borderRadius: 999, background: C.brand, transition: 'width 220ms ease, background 160ms ease' },
+      runProgressText: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12, color: C.secondary, fontVariantNumeric: 'tabular-nums' },
+      runButtons: { display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' },
+      runPrimary: { display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none', boxSizing: 'border-box', height: 26, padding: '3px 11px', borderRadius: 999, border: `1px solid ${C.brand}`, background: C.inset, color: C.brand, font: 'inherit', fontSize: 12, fontWeight: 650, lineHeight: '18px', whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none' },
+      runPrimaryDisabled: { opacity: 0.55, cursor: 'default' },
+      runCancelButton: { display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none', boxSizing: 'border-box', height: 26, padding: '3px 10px', borderRadius: 999, border: `1px solid ${C.borderStrong}`, background: 'transparent', color: C.error, font: 'inherit', fontSize: 12, fontWeight: 600, lineHeight: '18px', whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none' },
+      runCancelIdle: { color: C.tertiary, borderColor: C.border, opacity: 0.55, cursor: 'default' },
+      runMore: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', width: 24, height: 24, padding: 0, border: 'none', borderRadius: 999, background: 'transparent', color: C.tertiary, font: 'inherit', fontSize: 11, cursor: 'pointer' },
+      runMoreOpen: { color: C.primary, background: C.inset },
+      runPanel: { borderTop: `1px solid ${C.border}`, padding: '9px 12px 11px', display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'flex-start' },
+      runSection: { flex: '1 1 250px', minWidth: 0, display: 'grid', gap: 6, alignContent: 'start' },
+      runSectionTitle: { fontSize: 11, fontWeight: 650, color: C.tertiary, letterSpacing: '0.04em' },
+      runDesc: { margin: 0, color: C.secondary, fontSize: 12, lineHeight: '18px', overflowWrap: 'anywhere' },
+      runInputRow: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(120px, 190px)', alignItems: 'center', gap: 10, minWidth: 0 },
+      runInputMeta: { display: 'grid', gap: 1, minWidth: 0 },
+      runInputName: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 12, color: C.primary, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      runInputHint: { fontSize: 11, color: C.tertiary, lineHeight: '15px', overflowWrap: 'anywhere', whiteSpace: 'normal' },
+      runField: { boxSizing: 'border-box', width: '100%', minWidth: 0, background: C.inset, color: C.primary, border: `1px solid ${C.borderStrong}`, borderRadius: 7, padding: '4px 8px', font: 'inherit', fontSize: 12, lineHeight: '18px', outline: 'none', height: 28 },
+      runStepList: { display: 'grid', gap: 4, margin: 0, padding: 0, listStyle: 'none' },
+      runStep: { display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, fontSize: 12, lineHeight: '18px', color: C.secondary },
+      runStepGlyph: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', width: 16, height: 16, fontSize: 12, fontWeight: 700 },
+      runStepId: { color: C.primary, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
+      runStepType: { flex: 'none', fontSize: 11, color: C.tertiary, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' },
+      runStepStatus: { flex: 'none', marginLeft: 'auto', fontSize: 11, color: C.tertiary },
+      runStepError: { fontSize: 11, color: C.error, lineHeight: '16px', marginLeft: 23, overflowWrap: 'anywhere' },
+      runWarn: { color: C.warn, fontSize: 11, lineHeight: '16px', overflowWrap: 'anywhere' },
+      runError: { color: C.error, fontSize: 12, lineHeight: '18px', overflowWrap: 'anywhere', flexBasis: '100%' },
+      runOutput: { fontSize: 11, color: C.secondary, lineHeight: '17px', overflowWrap: 'anywhere' },
+      runToast: { margin: '0 12px 8px', padding: '5px 8px 5px 10px', borderRadius: 8, background: C.inset, border: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, lineHeight: '18px' },
+      runToastClose: { flex: 'none', border: 'none', background: 'transparent', color: C.tertiary, cursor: 'pointer', font: 'inherit', fontSize: 14, lineHeight: '18px', padding: '0 3px' },
     }
 
     function clone(value) {
@@ -541,42 +713,228 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /** Pure visibility predicate: a switch is shown only for confirmed finished recipes in this conversation. */
-    function chatToggleVisible(state) {
+    /** Pure visibility predicate: the run dock is rendered only for confirmed finished recipes in this conversation. */
+    function runDockVisible(state) {
       return Boolean(state && state.visible === true && Array.isArray(state.workflows) && state.workflows.length > 0)
     }
 
+    function isRunActive(run) {
+      return Boolean(run && (run.status === 'running' || run.status === 'awaiting_agent'))
+    }
+
+    function displayDefault(value) {
+      if (typeof value === 'string') return value.length > 0 ? value : '""'
+      return JSON.stringify(value)
+    }
+
+    /** Convert edited form strings to the recipe's typed inputs; blank optional fields are omitted so defaults apply. */
+    function buildWorkflowInputs(workflow, values, tr = key => (zh[key] ?? en[key] ?? key)) {
+      const inputs = {}
+      const source = values && typeof values === 'object' ? values : {}
+      for (const spec of Array.isArray(workflow?.inputs) ? workflow.inputs : []) {
+        const raw = source[spec.name]
+        const empty = raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')
+        if (empty) {
+          if (spec.required === true) return { ok: false, code: 'INPUT_REQUIRED', field: spec.name, error: `${tr('runRequiredMissing')}${spec.name}` }
+          continue
+        }
+        let value = raw
+        if (spec.type === 'number' || spec.type === 'integer') {
+          const parsed = Number(raw)
+          if (!Number.isFinite(parsed) || (spec.type === 'integer' && !Number.isInteger(parsed))) {
+            return { ok: false, code: 'INPUT_INVALID', field: spec.name, error: `${tr('runInvalidInput')}${spec.name} (${spec.type})` }
+          }
+          value = parsed
+        } else if (spec.type === 'boolean') {
+          if (raw !== true && raw !== false && raw !== 'true' && raw !== 'false') {
+            return { ok: false, code: 'INPUT_INVALID', field: spec.name, error: `${tr('runInvalidInput')}${spec.name} (boolean)` }
+          }
+          value = raw === true || raw === 'true'
+        } else {
+          value = String(raw)
+        }
+        inputs[spec.name] = value
+      }
+      return { ok: true, inputs }
+    }
+
+    const RUN_STEP_META = {
+      completed: { glyph: '✓', color: C.success, label: 'runStepCompleted' },
+      failed: { glyph: '✕', color: C.error, label: 'runStepFailed' },
+      running: { glyph: '●', color: C.brand, label: 'runStepRunning' },
+      awaiting_agent: { glyph: '●', color: C.brand, label: 'runStepAwaiting' },
+      cancelled: { glyph: '⊘', color: C.warn, label: 'runStepCancelled' },
+      pending: { glyph: '○', color: C.tertiary, label: 'runStepPending' },
+    }
+
+    function inputUsageHint(spec, tr) {
+      const kind = `${spec.type || 'string'} · ${spec.required ? tr('runRequired') : tr('runOptional')}${spec.secret ? ' · secret' : ''}`
+      const lines = [`${spec.name} — ${kind}`]
+      if (spec.description) lines.push(spec.description)
+      if (Object.hasOwn(spec, 'default') && spec.secret !== true) lines.push(`${tr('runDefault')}: ${displayDefault(spec.default)}`)
+      lines.push(spec.required ? tr('runFieldHintRequired') : spec.secret ? tr('runFieldHintSecret') : tr('runFieldHintOptional'))
+      return lines.join('\n')
+    }
+
+    function stepUsageHint(step, tr) {
+      const meta = RUN_STEP_META[step.status] ?? RUN_STEP_META.pending
+      const lines = [`${step.index}. ${step.id} (${step.type}) — ${tr(meta.label)}`]
+      if (Number.isInteger(step.attempts) && step.attempts > 0) lines.push(`${tr('runAttempts')}: ${step.attempts}`)
+      if (Number.isFinite(step.durationMs)) lines.push(`${tr('runDuration')}: ${step.durationMs} ms`)
+      else if (Number.isFinite(step.elapsedMs)) lines.push(`${tr('runDuration')}: ${step.elapsedMs} ms`)
+      if (step.error) lines.push(`${step.error.code}${step.error.message ? `: ${step.error.message}` : ''}`)
+      return lines.join('\n')
+    }
+
+    function RunDockPanel({ tr, selected, run, active, busy, formValues, onField, onPin, error, warning }) {
+      const inputs = Array.isArray(selected?.inputs) ? selected.inputs : []
+      const disabled = Boolean(active || busy)
+      const runMatches = Boolean(run && run.workflow === selected?.name && !busy)
+      const steps = runMatches && Array.isArray(run.steps) && run.steps.length > 0
+        ? run.steps
+        : (Array.isArray(selected?.steps) ? selected.steps : []).map((step, index) => ({ index: index + 1, id: step.id, type: step.type, status: 'pending', error: null }))
+      const outputs = runMatches && run.status === 'completed' ? run.outputs : null
+      return h('div', { style: styles.runPanel, 'data-generic-workflow-run-panel': 'open' },
+        h('div', { style: styles.runSection },
+          h('div', { style: styles.runSectionTitle }, tr('runInputsTitle')),
+          h('p', { style: styles.runDesc }, selected?.description || tr('runDescFallback')),
+          inputs.length === 0
+            ? h('div', { style: { ...styles.runDesc, color: C.tertiary } }, tr('runNoInputs'))
+            : h('div', { style: { display: 'grid', gap: 6 } }, ...inputs.map(spec => {
+              const value = formValues?.[spec.name] ?? ''
+              const defaultValue = Object.hasOwn(spec, 'default') && spec.secret !== true ? displayDefault(spec.default) : null
+              const details = [spec.type || 'string', spec.required ? tr('runRequired') : tr('runOptional')]
+              if (spec.secret) details.push('secret')
+              else if (defaultValue !== null) details.push(`${tr('runDefault')}: ${defaultValue}`)
+              const placeholder = spec.required
+                ? `${tr('runRequired')} · ${spec.type || 'string'}`
+                : spec.secret
+                  ? tr('runSecretPlaceholder')
+                  : defaultValue !== null ? `${tr('runDefault')}: ${defaultValue}` : tr('runUseDefault')
+              const usage = inputUsageHint(spec, tr)
+              const field = spec.type === 'boolean'
+                ? h('select', {
+                  'aria-label': spec.name, title: usage, disabled, style: styles.runField, value: value === undefined || value === null ? '' : String(value),
+                  onFocus: onPin,
+                  onChange: event => onField(spec.name, event.target.value),
+                },
+                h('option', { value: '' }, defaultValue !== null ? `${tr('runDefault')}: ${defaultValue}` : '—'),
+                h('option', { value: 'true' }, 'true'),
+                h('option', { value: 'false' }, 'false'))
+                : h('input', {
+                  'aria-label': spec.name, type: spec.secret ? 'password' : (spec.type === 'number' || spec.type === 'integer') ? 'number' : 'text',
+                  step: spec.type === 'integer' ? 1 : spec.type === 'number' ? 'any' : undefined,
+                  autoComplete: 'off', spellCheck: false, title: usage, disabled, style: styles.runField, value: value === undefined || value === null ? '' : String(value),
+                  placeholder, onFocus: onPin,
+                  onChange: event => onField(spec.name, event.target.value),
+                })
+              return h('div', { key: spec.name, title: usage, style: styles.runInputRow },
+                h('div', { style: styles.runInputMeta },
+                  h('span', { style: styles.runInputName, title: usage }, `${spec.name}${spec.required ? ' *' : ''}`),
+                  h('span', { style: styles.runInputHint, title: usage }, [details.join(' · '), spec.description].filter(Boolean).join(' · '))),
+                field)
+            }))),
+        h('div', { style: styles.runSection },
+          h('div', { style: styles.runSectionTitle }, tr('runStepsTitle')),
+          steps.length === 0
+            ? h('div', { style: { ...styles.runDesc, color: C.tertiary } }, '—')
+            : h('ul', { style: styles.runStepList }, ...steps.map(step => {
+              const meta = RUN_STEP_META[step.status] ?? RUN_STEP_META.pending
+              const stepHint = stepUsageHint(step, tr)
+              return h('li', { key: `${step.index}-${step.id}`, 'data-step-id': step.id, 'data-step-status': step.status, title: stepHint, style: { display: 'grid', gap: 2 } },
+                h('div', { style: styles.runStep, title: stepHint },
+                  h('span', { 'aria-hidden': true, style: { ...styles.runStepGlyph, color: meta.color } }, meta.glyph),
+                  h('span', { style: styles.runStepId }, `${step.index}. ${step.id}`),
+                  h('span', { style: styles.runStepType }, step.type),
+                  h('span', { style: { ...styles.runStepStatus, ...(step.status === 'awaiting_agent' || step.status === 'running' ? { color: C.brand } : step.status === 'failed' ? { color: C.error } : step.status === 'completed' ? { color: C.success } : {}) } }, tr(meta.label))),
+                step.error ? h('span', { style: styles.runStepError }, [step.error.code, step.error.message].filter(Boolean).join(' · ')) : null)
+            })),
+          outputs
+            ? h('div', { style: { display: 'grid', gap: 2 } },
+              h('div', { style: styles.runSectionTitle }, tr('runOutputs')),
+              h('div', { style: styles.runOutput, title: `${tr('runOutputsHint')}${outputs.finalFiles.length > 0 ? `\n${outputs.finalFiles.join('\n')}` : ''}${outputs.directory ? `\n${outputs.publishedStatus === 'published' ? tr('runPublished') : tr('runDefaultDir')}: ${outputs.directory}` : ''}` }, outputs.finalFiles.length > 0 ? outputs.finalFiles.join(' · ') : tr('runNoOutputs'),
+                outputs.directory ? ` · ${outputs.publishedStatus === 'published' ? tr('runPublished') : tr('runDefaultDir')}: ${outputs.directory}` : ''))
+            : null),
+        (active || busy) ? h('div', { style: { ...styles.runDesc, flexBasis: '100%', color: C.tertiary } }, tr('runIsolationHint')) : null,
+        warning ? h('div', { role: 'status', style: styles.runWarn }, warning) : null,
+        error ? h('div', { role: 'alert', style: styles.runError }, error) : null)
+    }
+
     /**
-     * Compact switch in the composer tool row. It stays out of the DOM entirely
-     * until the Host confirms that this conversation has at least one finished
-     * recipe, so a new/empty workspace sees no workflow control at all.
+     * Composer run console above the input card. It is completely absent until
+     * the Host confirms at least one finished recipe. Selection + run switch
+     * start a real durable run; the compact bar shows a bar + percent while a
+     * hover/active checklist shows per-step status from actual run state.
      */
-    function GenericWorkflowChatToggle(props) {
+    function GenericWorkflowRunDock(props) {
       const tr = typeof props?.t === 'function' ? props.t : key => (zh[key] ?? en[key] ?? key)
       const sessionId = typeof props?.sessionId === 'string' ? props.sessionId : ''
-      const [state, setState] = useState(null)
+      const [consoleState, setConsoleState] = useState(null)
+      const [selectedName, setSelectedName] = useState('')
+      const [run, setRun] = useState(null)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState(null)
+      const [warning, setWarning] = useState(null)
+      const [hovered, setHovered] = useState(false)
+      const [pinned, setPinned] = useState(false)
+      const [formValues, setFormValues] = useState({})
+      const [toast, setToast] = useState(null)
+      const [cancelling, setCancelling] = useState(false)
       const alive = useRef(true)
       const currentSession = useRef(sessionId)
+      const lastObserved = useRef(null)
+      const cancelRequested = useRef(false)
+      const notify = typeof props?.inputActions?.notify === 'function' ? props.inputActions.notify : null
+      const announce = (finished) => {
+        const files = Array.isArray(finished.outputs?.finalFiles) ? finished.outputs.finalFiles : []
+        const product = files.length > 0 ? ` · ${files.slice(0, 3).join(' · ')}${files.length > 3 ? ` +${files.length - 3}` : ''}` : ''
+        const cancelled = finished.status === 'cancelled'
+        const text = finished.status === 'completed'
+          ? `${finished.workflow} · ${tr('runToastDone')} · ${finished.totalSteps}/${finished.totalSteps} ${tr('runSteps')} · 100%${product}`
+          : cancelled
+            ? `${finished.workflow} · ${tr('runToastCancelled')} · ${finished.completedSteps}/${finished.totalSteps} ${tr('runSteps')}`
+            : `${finished.workflow} · ${tr('runToastFailed')} · ${finished.completedSteps}/${finished.totalSteps} ${tr('runSteps')}${finished.error?.code ? ` · ${finished.error.code}` : ''}`
+        setToast({ kind: finished.status === 'completed' ? 'success' : cancelled ? 'cancelled' : 'error', text })
+        if (notify) { try { notify(finished.status === 'failed' ? 'error' : 'info', text) } catch { /* shell notices are best-effort */ } }
+      }
       useEffect(() => {
         alive.current = true
         currentSession.current = sessionId
-        setState(null)
-        setError(null)
+        setConsoleState(null)
+        setSelectedName('')
+        setRun(null)
         setBusy(false)
+        setError(null)
+        setWarning(null)
+        setHovered(false)
+        setPinned(false)
+        setFormValues({})
+        setToast(null)
+        setCancelling(false)
+        cancelRequested.current = false
+        lastObserved.current = null
         if (!sessionId) return () => { alive.current = false }
-        const refresh = async () => {
+        const refresh = async (initial) => {
           try {
-            const value = await api(`/chat/state?sessionId=${encodeURIComponent(sessionId)}`)
-            if (alive.current && currentSession.current === sessionId) setState(value)
-          } catch { /* transient failures keep the last confirmed state; never invent a visible switch */ }
+            const value = await api(`/run?sessionId=${encodeURIComponent(sessionId)}`)
+            if (!alive.current || currentSession.current !== sessionId) return
+            setConsoleState(value)
+            const list = Array.isArray(value.workflows) ? value.workflows : []
+            setSelectedName(previous => list.some(item => item.name === previous)
+              ? previous
+              : (value.run && list.some(item => item.name === value.run.workflow) ? value.run.workflow : (list[0]?.name ?? '')))
+            if (value.run) {
+              setRun(previous => (!previous || previous.runId === value.run.runId || (!isRunActive(previous) && String(value.run.updatedAt ?? '') >= String(previous.updatedAt ?? ''))) ? value.run : previous)
+            } else if (initial) {
+              setRun(null)
+            }
+          } catch { /* transient failures keep the last confirmed dock; never invent progress */ }
         }
-        void refresh()
+        void refresh(true)
         const timer = setInterval(() => {
-          if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void refresh()
+          if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void refresh(false)
         }, 3000)
-        const onFocus = () => { void refresh() }
+        const onFocus = () => { void refresh(false) }
         if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('focus', onFocus)
         return () => {
           alive.current = false
@@ -584,37 +942,178 @@ window.__ModuleLoader__.load({
           if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', onFocus)
         }
       }, [sessionId])
-      if (!sessionId || !chatToggleVisible(state)) return null
-      const change = async (next) => {
-        if (busy) return
+      useEffect(() => {
+        if (!sessionId || !run || !isRunActive(run)) return undefined
+        let cancelled = false
+        let failures = 0
+        const poll = async () => {
+          try {
+            const value = await api(`/run/status?sessionId=${encodeURIComponent(sessionId)}&runId=${encodeURIComponent(run.runId)}`)
+            if (cancelled || !alive.current || currentSession.current !== sessionId) return
+            failures = 0
+            setWarning(null)
+            setRun(previous => previous && previous.runId === run.runId ? value.run : previous)
+          } catch {
+            failures += 1
+            if (!cancelled && alive.current && failures >= 2) setWarning(tr('runPollWarning'))
+          }
+        }
+        const timer = setInterval(() => {
+          if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void poll()
+        }, 650)
+        return () => { cancelled = true; clearInterval(timer) }
+      }, [sessionId, run?.runId, run?.status])
+      useEffect(() => {
+        const previous = lastObserved.current
+        const current = run ? { runId: run.runId, status: run.status } : null
+        lastObserved.current = current
+        if (!previous || !current || previous.runId !== current.runId || previous.status === current.status) return
+        if (current.status === 'completed' || current.status === 'failed' || current.status === 'cancelled') announce(run)
+        if (!isRunActive(run)) setCancelling(false)
+      }, [run?.runId, run?.status])
+      const workflows = Array.isArray(consoleState?.workflows) ? consoleState.workflows : []
+      if (!sessionId || !runDockVisible(consoleState)) return null
+      const selected = workflows.find(item => item.name === selectedName) ?? workflows[0]
+      const active = isRunActive(run)
+      const runMatches = Boolean(run && selected && run.workflow === selected.name)
+      const status = active ? run.status : (run?.status === 'completed' || run?.status === 'failed' || run?.status === 'cancelled') && runMatches ? run.status : 'idle'
+      const showPanel = hovered || pinned || active || busy || status === 'failed' || status === 'cancelled' || (status === 'completed' && toast !== null)
+      const selectedValues = formValues[selected.name] ?? {}
+      const onField = (name, value) => {
+        setError(null)
+        setFormValues(previous => ({ ...previous, [selected.name]: { ...(previous[selected.name] ?? {}), [name]: value } }))
+      }
+      const startRun = async () => {
+        if (busy || active || !selected) return
+        const built = buildWorkflowInputs(selected, selectedValues, tr)
+        if (!built.ok) {
+          setError(built.error)
+          setPinned(true)
+          return
+        }
         setBusy(true)
         setError(null)
+        setWarning(null)
+        setToast(null)
+        setCancelling(false)
+        cancelRequested.current = false
         try {
-          const value = await api('/chat/toggle', { method: 'POST', body: { sessionId, enabled: next } })
-          if (alive.current && currentSession.current === sessionId) setState(value ?? null)
-        } catch {
-          if (alive.current) setError(tr('chatToggleFailed'))
+          const value = await api('/run/start', { method: 'POST', body: { sessionId, workflow: selected.name, inputs: built.inputs } })
+          if (!alive.current || currentSession.current !== sessionId) return
+          if (value.run) {
+            setRun(value.run)
+            if (value.run.status === 'completed' || value.run.status === 'failed' || value.run.status === 'cancelled') announce(value.run)
+          }
+          if (value.warning) setWarning(value.warning)
+        } catch (failure) {
+          if (alive.current) {
+            if (cancelRequested.current) {
+              setToast({ kind: 'cancelled', text: `${selected.name} · ${tr('runToastCancelled')}` })
+            } else {
+              setError(`${tr('runStartFailed')}: ${failure?.message ?? failure}`)
+              setPinned(true)
+            }
+          }
         } finally {
-          if (alive.current) setBusy(false)
+          if (alive.current) {
+            setBusy(false)
+            setCancelling(false)
+            cancelRequested.current = false
+          }
         }
       }
-      const enabled = state.enabled === true
-      const onToggle = () => { if (!busy) void change(!enabled) }
-      return h('div', {
-        style: styles.chatRow, title: tr('chatHint'),
-        'data-generic-workflow-chat': enabled ? 'on' : 'off',
-        'data-generic-workflow-chat-count': String(state.workflows.length),
+      const cancelRun = async () => {
+        if (cancelling || !(busy || active)) return
+        cancelRequested.current = true
+        setCancelling(true)
+        setError(null)
+        try {
+          const value = await api('/run/cancel', { method: 'POST', body: { sessionId, ...(run?.runId ? { runId: run.runId } : {}) } })
+          if (!alive.current || currentSession.current !== sessionId) return
+          if (value.run) setRun(value.run)
+          if (!value.run && !busy) setCancelling(false)
+        } catch (failure) {
+          if (alive.current) {
+            cancelRequested.current = false
+            setCancelling(false)
+            setError(`${tr('runCancel')}: ${failure?.message ?? failure}`)
+          }
+        }
+      }
+      const color = busy ? C.brand : status === 'completed' ? C.success : status === 'failed' ? C.error : status === 'cancelled' ? C.warn : C.brand
+      let detail = ''
+      if (busy) detail = tr('runStarting')
+      else if (run && active) {
+        const prefix = run.workflow !== selected.name ? `${run.workflow} · ` : ''
+        detail = `${prefix}${run.percent}% · ${run.completedSteps}/${run.totalSteps} ${tr('runSteps')} · ${run.status === 'awaiting_agent' ? tr('runWaitingModel') : tr('runRunningShort')}${run.activeStepId ? ` ${run.activeStepId}` : ''}`
+      } else if (run && (run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled')) {
+        const prefix = run.workflow !== selected.name ? `${run.workflow} · ` : ''
+        detail = run.status === 'completed'
+          ? `${prefix}${tr('runCompleted')} · ${run.totalSteps}/${run.totalSteps} ${tr('runSteps')} · 100%`
+          : run.status === 'cancelled'
+            ? `${prefix}${run.percent}% · ${run.completedSteps}/${run.totalSteps} ${tr('runSteps')} · ${tr('runCancelled')}`
+            : `${prefix}${run.percent}% · ${run.completedSteps}/${run.totalSteps} ${tr('runSteps')} · ${tr('runFailed')}${run.activeStepId ? ` ${run.activeStepId}` : ''}`
+      }
+      const runningNow = Boolean(busy || active)
+      const runLabel = busy ? tr('runStartingShort') : active ? tr('runRunningShort') : status === 'completed' ? tr('runAgain') : status === 'failed' || status === 'cancelled' ? tr('runRetry') : tr('runStart')
+      const runHint = busy || active ? tr('runRunHintDisabled') : status === 'completed' || status === 'failed' || status === 'cancelled' ? tr('runRunHintAgain') : tr('runRunHintIdle')
+      const runTitle = `${runLabel}：${selected.name}\n${runHint}${detail ? `\n${detail}` : ''}`
+      const cancelable = Boolean(busy || active)
+      const cancelTitle = cancelable ? tr('runCancelHintActive') : tr('runCancelHintIdle')
+      const selectTitle = `${tr('runSelect')}：${selected.name}\n${selected.description || tr('runDescFallback')}\n${tr('runSelectHint')}`
+      const progressTitle = `${detail || tr('runHoverHint')}\n${tr('runProgressHint')}`
+      const detailsTitle = `${showPanel ? tr('runHideDetails') : tr('runShowDetails')} — ${tr('runDetailsHint')}`
+      const dockState = busy ? 'starting' : run && (active || runMatches) ? run.status : 'idle'
+      const form = selectedValues
+      return h('section', {
+        style: styles.runRoot, 'data-generic-workflow-run-dock': dockState, 'data-run-percent': run && !busy ? String(run.percent) : '',
+        'aria-label': tr('runBrand'), title: tr('runConsoleHint'), onMouseEnter: () => setHovered(true), onMouseLeave: () => setHovered(false),
       },
-      h('button', {
-        type: 'button', role: 'switch', 'aria-checked': enabled,
-        'aria-label': `${tr('chatSwitchLabel')} — ${enabled ? tr('chatOn') : tr('chatOff')}`,
-        disabled: busy, style: { ...styles.chatShell, ...(busy ? styles.disabled : {}) }, onClick: onToggle,
-      },
-      h('span', { 'aria-hidden': true, style: { ...styles.chatTrack, ...(enabled ? { background: C.brand, borderColor: C.brand } : {}) } },
-        h('span', { 'aria-hidden': true, style: { ...styles.chatThumb, ...(enabled ? { transform: 'translateX(14px)', background: C.surface } : {}) } })),
-      h('span', { style: { ...styles.chatText, ...(enabled ? { color: C.brand } : {}) } }, tr('chatSwitchLabel')),
-      h('span', { style: { ...styles.badge, ...(enabled ? styles.chatBadgeOn : {}) } }, `${state.workflows.length} ${tr('chatCount')}`)),
-      error ? h('span', { role: 'alert', style: styles.chatError }, error) : null)
+      h('div', { style: styles.runRow },
+        h('span', { style: styles.runBrand, title: tr('runConsoleHint') }, h('span', { style: styles.runDot, 'aria-hidden': true }), tr('runBrand')),
+        h('span', { style: styles.runSelectWrap },
+          h('select', {
+            'aria-label': tr('runSelect'), title: selectTitle, style: styles.runSelect, value: selected.name, disabled: Boolean(busy || active),
+            onChange: event => { setSelectedName(event.target.value); setError(null); setWarning(null); setPinned(false); setToast(null) },
+          }, ...workflows.map(item => h('option', { key: item.name, value: item.name }, item.name))),
+          h('span', { style: styles.runChevron, 'aria-hidden': true }, '▾')),
+        run && !busy || busy
+          ? h('span', { style: styles.runProgress },
+            h('span', { style: styles.runTrack, 'aria-hidden': true },
+              h('span', { style: { ...styles.runFill, background: color, width: busy ? '32%' : `${run?.percent ?? 0}%` } })),
+            h('span', { style: styles.runProgressText, role: 'status', 'aria-live': 'polite', title: progressTitle }, detail))
+          : h('span', { style: { ...styles.runProgress, justifyContent: 'flex-start' } },
+            h('span', { style: styles.runCount, title: tr('runConsoleHint') }, `${workflows.length} ${tr('runReady')}`),
+            h('span', { style: styles.runProgressText, title: tr('runConsoleHint') }, `· ${tr('runHoverHint')}`)),
+        h('span', { style: styles.runButtons },
+          h('button', {
+            type: 'button', 'data-generic-workflow-run-button': 'run',
+            'aria-label': `${runLabel} ${selected.name}${active ? ` — ${tr('runRunningShort')}` : ''}`,
+            title: runTitle, disabled: Boolean(busy || active), onClick: () => { void startRun() },
+            style: { ...styles.runPrimary, ...(busy || active ? styles.runPrimaryDisabled : {}) },
+          }, h('span', { 'aria-hidden': true }, busy || active ? '●' : '▶'), h('span', null, runLabel)),
+          h('button', {
+            type: 'button', 'data-generic-workflow-run-button': 'cancel',
+            'aria-label': tr('runCancel'), title: cancelTitle, disabled: !cancelable || cancelling,
+            onClick: () => { void cancelRun() },
+            style: { ...styles.runCancelButton, ...(!cancelable || cancelling ? styles.runCancelIdle : {}) },
+          }, h('span', { 'aria-hidden': true }, '■'), h('span', null, cancelling ? tr('runCancelling') : tr('runCancel')))),
+        h('button', {
+          type: 'button', 'aria-expanded': showPanel, 'aria-label': showPanel ? tr('runHideDetails') : tr('runShowDetails'), title: detailsTitle,
+          onClick: () => {
+            if (pinned) setPinned(false)
+            else if (status === 'completed' && toast !== null) setToast(null)
+            else if (!active && !busy && status === 'failed') setPinned(false)
+            else setPinned(true)
+          }, style: { ...styles.runMore, ...(showPanel && pinned ? styles.runMoreOpen : {}) },
+        }, showPanel ? '▴' : '▾')),
+      toast ? h('div', { role: toast.kind === 'error' ? 'alert' : 'status', 'data-generic-workflow-run-toast': toast.kind, style: { ...styles.runToast, color: toast.kind === 'error' ? C.error : toast.kind === 'cancelled' ? C.warn : C.success } },
+        h('span', { style: { flex: '1 1 auto', minWidth: 0 } }, toast.text),
+        h('button', { type: 'button', 'aria-label': tr('runDismiss'), title: tr('runDismiss'), style: styles.runToastClose, onClick: () => setToast(null) }, '×')) : null,
+      showPanel ? h(RunDockPanel, {
+        tr, selected, run, active, busy, formValues: form, onField,
+        onPin: () => setPinned(true), error, warning,
+      }) : null)
     }
 
     function Card({ title, description, children }) {
@@ -881,8 +1380,8 @@ window.__ModuleLoader__.load({
 
         problem ? h('div', { role: 'alert', style: { ...styles.notice, ...styles.error } }, problem) : null,
         h('div', { style: styles.actions },
-          h('button', { type: 'button', style: { ...styles.primaryButton, ...((!dirty || Boolean(problem) || busy) ? styles.disabled : {}) }, disabled: !dirty || Boolean(problem) || Boolean(busy), onClick: () => { void save() } }, busy === 'save' ? tr('saving') : tr('save')),
-          h('button', { type: 'button', style: { ...styles.button, ...((!dirty || Boolean(busy)) ? styles.disabled : {}) }, disabled: !dirty || Boolean(busy), onClick: () => { setDraft(clone(state.config)); setNotice(null) } }, tr('reset')),
+          h('button', { type: 'button', title: tr('saveHint'), style: { ...styles.primaryButton, ...((!dirty || Boolean(problem) || busy) ? styles.disabled : {}) }, disabled: !dirty || Boolean(problem) || Boolean(busy), onClick: () => { void save() } }, busy === 'save' ? tr('saving') : tr('save')),
+          h('button', { type: 'button', title: tr('resetHint'), style: { ...styles.button, ...((!dirty || Boolean(busy)) ? styles.disabled : {}) }, disabled: !dirty || Boolean(busy), onClick: () => { setDraft(clone(state.config)); setNotice(null) } }, tr('reset')),
           dirty ? h('span', { style: { ...styles.desc, color: C.warn } }, tr('dirty')) : null),
 
         h(Card, { title: tr('updateTitle'), description: null },
@@ -896,17 +1395,17 @@ window.__ModuleLoader__.load({
           check?.status === 'available' && check.notes ? h('div', { style: styles.rowStack }, h('span', { style: styles.label }, tr('releaseNotes')), h('pre', { style: styles.pre }, check.notes)) : null,
           check?.status === 'available' && !check.canApply && check.applyReason ? h('div', { style: styles.rowStack }, h('span', { style: styles.label }, tr('applyReason')), h('div', { style: styles.desc }, check.applyReason)) : null,
           h('div', { style: styles.actions },
-            h('button', { type: 'button', style: { ...styles.button, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void checkUpdates() } }, busy === 'check' ? tr('checking') : tr('check')),
-            check?.status === 'available' && check.canApply ? h('button', { type: 'button', style: { ...styles.primaryButton, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void applyUpdate() } }, busy === 'apply' ? tr('applying') : tr('apply')) : null),
+            h('button', { type: 'button', title: tr('checkHint'), style: { ...styles.button, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void checkUpdates() } }, busy === 'check' ? tr('checking') : tr('check')),
+            check?.status === 'available' && check.canApply ? h('button', { type: 'button', title: tr('nativeApplyHint'), style: { ...styles.primaryButton, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void applyUpdate() } }, busy === 'apply' ? tr('applying') : tr('apply')) : null),
           h('div', { 'data-generic-workflow-market': market?.available ? market.status : 'unavailable', style: { borderTop: `1px solid ${C.border}`, paddingTop: 10, display: 'grid', gap: 8 } },
             h('span', { style: styles.label }, tr('marketTitle')),
             h('div', { role: 'status', style: { ...styles.desc, ...(market?.status === 'available' ? styles.warn : market?.status === 'error' ? styles.error : {}) } }, marketStatusText),
             market?.available && market.status === 'available' && market.latestVersion ? h('div', { style: styles.actions },
-              h('button', { type: 'button', style: { ...styles.primaryButton, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void applyMarketUpdate() } }, busy === 'market-apply' ? tr('marketApplying') : tr('marketApply'))) : null),
+              h('button', { type: 'button', title: tr('marketApplyHint'), style: { ...styles.primaryButton, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void applyMarketUpdate() } }, busy === 'market-apply' ? tr('marketApplying') : tr('marketApply'))) : null),
           updateResult ? h('div', { role: updateResult.ok ? 'status' : 'alert', style: { ...styles.notice, ...(updateResult.ok ? styles.success : styles.error) } },
             updateResult.ok ? `${updateResult.message ?? tr('applyDone')}${updateResult.from ? ` (${updateResult.from} → ${updateResult.to})` : ''}` : (updateResult.message ?? updateResult.error?.message ?? 'Update failed.'),
             updateResult.rollbackAvailable && updateResult.operationId && updateResult.status !== 'rolled-back' ? h('div', { style: { marginTop: 8 } },
-              h('button', { type: 'button', style: { ...styles.button, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void rollbackMarketUpdate() } }, busy === 'rollback' ? tr('rollingBack') : tr('rollback'))) : null) : null),
+              h('button', { type: 'button', title: tr('rollbackHint'), style: { ...styles.button, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void rollbackMarketUpdate() } }, busy === 'rollback' ? tr('rollingBack') : tr('rollback'))) : null) : null),
 
         h(Card, { title: tr('filesTitle'), description: tr('filesDesc') },
           state.workspaces?.length > 0 ? h('div', { style: styles.row },
@@ -917,7 +1416,7 @@ window.__ModuleLoader__.load({
               onChange: event => { const id = event.target.value; setOutputWorkspaceId(id); void loadOutputs(id) },
             }, ...state.workspaces.map(workspace => h('option', { key: workspace.id, value: workspace.id }, `${workspace.title} — ${workspace.path}`)))) : null,
           h('div', { style: styles.actions },
-            h('button', { type: 'button', style: { ...styles.button, ...(outputsView.loading ? styles.disabled : {}) }, disabled: outputsView.loading, onClick: () => { void loadOutputs(outputWorkspaceId) } }, outputsView.loading ? tr('filesLoading') : tr('filesRefresh'))),
+            h('button', { type: 'button', title: tr('refreshOutputsHint'), style: { ...styles.button, ...(outputsView.loading ? styles.disabled : {}) }, disabled: outputsView.loading, onClick: () => { void loadOutputs(outputWorkspaceId) } }, outputsView.loading ? tr('filesLoading') : tr('filesRefresh'))),
           outputsView.error ? h('div', { role: 'alert', style: { ...styles.notice, ...styles.error } }, `${tr('filesError')}: ${outputsView.error}`) : null,
           outputsView.loading ? h('div', { role: 'status', style: styles.desc }, tr('filesLoading')) : null,
           outputsView.loaded && !outputsView.error && outputsView.runs.length === 0
@@ -938,7 +1437,7 @@ window.__ModuleLoader__.load({
                     h('span', { style: { ...styles.desc, ...(file.exists === false ? styles.error : {}) } },
                       `${file.path} · ${file.bytes} bytes · ${file.generatedAt}${file.exists === false ? ` · ${tr('filesMissing')}` : ''}${run.outputs.published.status === 'published' && file.publishedExists === false ? ` · ${tr('filesPublishedMissing')}` : ''}`)),
                   h('button', {
-                    type: 'button', disabled: file.exists === false || (active && preview?.loading),
+                    type: 'button', title: tr('previewFileHint'), disabled: file.exists === false || (active && preview?.loading),
                     style: { ...styles.button, ...(file.exists === false ? styles.disabled : {}) },
                     onClick: () => { void previewOutput(run.runId, file.path) },
                   }, active && preview?.loading ? tr('filesPreviewing') : tr('filesPreview')))
@@ -964,20 +1463,20 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config', key: PACKAGE, locale: NS,
         }, GenericWorkflowSettings)), 'generic-workflow.settings-slot')
-        // The switch lives beside the composer in the active conversation.
-        // It is hidden by its own render result when no finished recipe exists.
-        const ChatEntry = props => h(GenericWorkflowChatToggle, { ...props, t })
-        ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
-          name: 'conversation.input.left', id: 'generic-workflow-run-completed', order: 20,
-          label: () => t('chatSwitchLabel'),
-        }, ChatEntry)), 'generic-workflow.chat-toggle-slot')
+        // A single-line run console above the composer card in the active
+        // conversation. It renders nothing when no finished recipe exists.
+        const RunEntry = props => h(GenericWorkflowRunDock, { ...props, t })
+        ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+          name: 'conversation.input.dock', id: 'generic-workflow-run-dock', order: 10,
+          label: () => t('runBrand'),
+        }, RunEntry)), 'generic-workflow.run-dock-slot')
       },
       // Exported only for static/unit inspection by the package's tests.
       _internals: {
         NS, API, MARKET_API, zh, en, draftProblem, normalizeClientConfig, DEFAULT_CONFIG,
-        GenericWorkflowSettings, GenericWorkflowChatToggle,
+        GenericWorkflowSettings, GenericWorkflowRunDock, RunDockPanel,
         marketCapabilities, marketCheckStatus, marketApplyUpdate, marketRollback, marketOperationResult,
-        chatToggleVisible,
+        runDockVisible, isRunActive, displayDefault, buildWorkflowInputs, inputUsageHint, stepUsageHint,
       },
     }
   },

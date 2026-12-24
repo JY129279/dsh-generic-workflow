@@ -2,6 +2,30 @@
 
 本项目遵循语义化版本。日期以 Asia/Shanghai 为准。
 
+## [0.5.0] - 2026-12-25
+
+### Added
+
+- **输入框上方单行工作流运行控制台**：Client 槽改为 `conversation.input.dock`（id `generic-workflow-run-dock`，order 10），用 DSH composer/dock 主题变量样式，一行显示 `● 工作流 [配方选择 ▾] 数量/悬停提示 [▶ 运行] [■ 取消] [详情]`。仅当当前 live 会话工作区存在结构完整、模板/promptFile 齐备的已完成配方时才渲染；空工作区/删除配方后自动隐藏。
+- **真正的选择、输入、按钮运行、取消与进度**：可切换多个已完成配方；悬停/详情或输入聚焦展开表单与步骤；输入按 `string/number/integer/boolean` 类型转换，必填缺失或格式错误前端先拦截，secret 用 password 且不回显；可选留空使用默认值。运行操作为普通 `<button>` **▶ 运行**（不再是开关/滑块），点击立即真实调用 durable engine `startRun`；同一行始终提供 **■ 取消** 按钮，启动/运行中可用，空闲禁用，点击变“取消中…”。取消只 abort 该 run 的启动 controller / 隔离子智能体 native activation，投影为 `cancelled`（活动步骤 `⊘ 已取消`，仅已完成步骤计进度），toast/DSH 通知显示已取消，持久化 cancelled 标记允许重新运行；对终态 run 是 no-op，不触碰主 agent/上下文。运行时一行显示进度条 + `##%` + 已完成/总步骤 + 当前阶段/步骤；650ms 轮询 durable `state.json`，详情逐项显示 `等待 / 进行中·智能体待命 / 已完成 / 失败 / 已取消` 与错误码。
+- **独立原生隔离子智能体执行 agent 步骤，不污染主上下文**：`src/ui-runner.js` 在 run 暂停 `awaiting_agent` 时调用 `runNativeSubagent` → `ctx.subagents.startActivation({provider:'spawn', parent:当前 live 会话, delivery:'caller', maxDepth:0, outputSchema:{result:string}, prompt:隔离提示})`。子会话不继承主对话 transcript、不可递归；只返回非空 `{result:string}`，Host 再校验 `MAX_RESULT_BYTES` 并 `submitRun` 完成后续本地步骤/发布。**不调用 `agent.followup/steer/inject`，不向主对话写 user/system/system-reminder 消息，不修改草稿，不取消/抢占正在运行的回合。** 主智能体忙碌时工作流独立并发运行；完成通知与产品展示均来自 Host durable state → UI，不进入模型上下文。生成给隔离子任务的外层提示词全文见 `docs/RUN_CONSOLE.md`。
+- **完成直接提示并展示产品**：同一 runId 从活动变为 `completed` 时控制台自动展开产品区，显示绿色 toast（工作流、完成、N/N 步、100%、最终文件名）并调用 DSH `inputActions.notify('info', …)`；产品区列出 durable state 登记的最终文件与发布目录/运行目录。失败显示红色真实错误；toast 可关闭；新运行/切换配方清理旧提示。`ui-runs.json` 只保存 sessionId→runId/workflow/startedAt，不存输入/secret/提示/产品；热重载后可继续读取已完成 run，运行中 worker 被中断会明确 `AGENT_WORKER_INTERRUPTED`。
+- **全面审查并补齐鼠标悬停使用提示**：运行控制台根/标题、配方选择器、▶ 运行（立即/再次新建不覆盖/运行中禁用说明）、■ 取消（只取消隔离任务不影响主对话/无任务时禁用说明）、详情箭头、进度、每个输入字段的标签/说明/控件（类型、必填/可选、secret、默认值、配方描述与使用提示，输入说明允许换行不再省略）、每个步骤行（真实状态、尝试次数、耗时、错误）与产品区全部带 `title`/`aria-label`；设置页保存、放弃、检查更新、原生/市场更新、回滚、刷新已完成文件与预览按钮补齐悬停说明。`inputUsageHint`/`stepUsageHint` 纯函数由测试覆盖，secret 默认值不进入提示。
+- **Host API**：`GET /api/generic-workflow/ui/run?sessionId`、`POST …/run/start`、`GET …/run/status?sessionId&runId`、`POST …/run/cancel`；认证同源、16 KiB 请求上限、活动 run 重复启动 `RUN_IN_PROGRESS`/`RUN_START_IN_PROGRESS`；`ask` 仍 fail-closed 不 spawn，本地失败不启动隔离子任务。
+- **新文档与测试**：[`docs/RUN_CONSOLE.md`](docs/RUN_CONSOLE.md)；`test/ui-runner.test.mjs` 5 项覆盖真实 `startRun` + fake native activation → structured result → `submitRun` → 完成产品、等待/完成 worker 投影、提示词隔离、无主对话 followup、重复启动拒绝、取消仅 abort worker/持久化 cancelled/重载保持/允许新 run、热更新读取、失败与 `ask` fail-closed、类型校验与 UI 按钮/取消/隐藏/进度/通知标记。
+
+### Changed
+
+- 版本 `0.5.0`（`package.json`、`src/config.js`、locale、README）。`generic_workflow` 工具、schema、旧配方/输出格式和市场更新 API 适配保持兼容。
+- Client 新运行控制台替代 0.4.0 工具行小开关；旧 `chat/state`、`chat/toggle` Host 路由保留为不可用兼容层，旧 `chat-mode.json` 不再注入提示，不删除用户数据。旧 `src/chat-mode.js` 只读配方目录复用，并新增每步骤 `{id,type}` 元数据。
+- `src/ui-server.js` 路由新增 run 四端点（含 cancel）；测试总数 66 → **71**，全部通过。
+
+### Verified
+
+- `npm run check`：35 JavaScript 模块语法通过，7 JSON 与 manifest 通过；`npm test` **71 项通过 / 0 失败 / 0 跳过**；`npm run demo`、`npm run benchmark`（工具 description/schema 未变）；`npm run release:pack` 生成本地 0.5.0 双 tgz。
+- live DSH Desktop 0.3.0-rc.2：通过 link 挂载 + HMR，实际观察到 `conversation.input.dock` occupant `generic-workflow-run-dock` 活跃，控制台真实单行渲染在输入框上方并读取到已完成配方（包含正在使用的其他工作区）。**未在 live 对话点击运行或调用真实付费模型子智能体**：当时用户正在同一桌面编辑其他会话，为避免打断/污染主对话，只用 fake 原生 activation 跑完整成功/失败链；真实 DSH native spawn 契约按安装版源码核对。隔离子结果字数限制/真实 provider 延迟/不同模型结构化遵从度仍应独立验收。
+- 0.5.0 已提交并推送到 `main`、创建标签与 GitHub Release，上传版本化/浮动名 tgz、校验和与 manifest；npm registry 仍未发布，市场上游目录更新 PR 仍待审核。发布包的 manifest 与源码提交一致，在线资产校验和以 GitHub Release 为准。
+
 ## [0.4.0] - 2026-12-25
 
 ### Added

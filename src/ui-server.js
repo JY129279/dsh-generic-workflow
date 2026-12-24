@@ -18,6 +18,10 @@ export const UI_ROUTES = Object.freeze({
   outputContent: `${UI_API_BASE}/outputs/content`,
   chatState: `${UI_API_BASE}/chat/state`,
   chatToggle: `${UI_API_BASE}/chat/toggle`,
+  runConsole: `${UI_API_BASE}/run`,
+  runStart: `${UI_API_BASE}/run/start`,
+  runStatus: `${UI_API_BASE}/run/status`,
+  runCancel: `${UI_API_BASE}/run/cancel`,
 })
 const MAX_JSON_BYTES = 16 * 1024
 
@@ -52,7 +56,7 @@ function errorPayload(error) {
  * Build the pure operation bridge. Tests can call these methods directly or
  * through the registered Request handlers with fake native services.
  */
-export function createUiBridge({ ctx, config, chat = null, fetchImpl = globalThis.fetch, currentVersion = PLUGIN_VERSION, timeoutMs = 10_000 } = {}) {
+export function createUiBridge({ ctx, config, chat = null, runs = null, fetchImpl = globalThis.fetch, currentVersion = PLUGIN_VERSION, timeoutMs = 10_000 } = {}) {
   let currentConfig = normalizePluginConfig(config)
   const manager = (() => {
     try { return typeof ctx?.get === 'function' ? ctx.get('pluginManager') : ctx?.pluginManager } catch { return undefined }
@@ -176,12 +180,51 @@ export function createUiBridge({ ctx, config, chat = null, fetchImpl = globalThi
         return errorPayload(error)
       }
     },
+    /** Composer run console: finished recipes, tracked run and real durable progress. */
+    async getRunConsole({ sessionId } = {}) {
+      try {
+        if (!runs || typeof runs.getState !== 'function') return { ok: true, visible: false, workflows: [], run: null }
+        return await runs.getState(sessionId)
+      } catch (error) {
+        return errorPayload(error)
+      }
+    },
+    async startRunFromUi({ sessionId, workflow, inputs } = {}) {
+      try {
+        if (!runs || typeof runs.start !== 'function') {
+          return { ok: false, status: 'error', error: { code: 'RUN_CONSOLE_UNAVAILABLE', message: 'the workflow run console is unavailable in this plugin composition' } }
+        }
+        return await runs.start({ sessionId, workflow, inputs })
+      } catch (error) {
+        return errorPayload(error)
+      }
+    },
+    async getUiRunStatus({ sessionId, runId } = {}) {
+      try {
+        if (!runs || typeof runs.getStatus !== 'function') {
+          return { ok: false, status: 'error', error: { code: 'RUN_CONSOLE_UNAVAILABLE', message: 'the workflow run console is unavailable in this plugin composition' } }
+        }
+        return await runs.getStatus({ sessionId, runId })
+      } catch (error) {
+        return errorPayload(error)
+      }
+    },
+    async cancelUiRun({ sessionId, runId } = {}) {
+      try {
+        if (!runs || typeof runs.cancel !== 'function') {
+          return { ok: false, status: 'error', error: { code: 'RUN_CONSOLE_UNAVAILABLE', message: 'the workflow run console is unavailable in this plugin composition' } }
+        }
+        return await runs.cancel({ sessionId, runId })
+      } catch (error) {
+        return errorPayload(error)
+      }
+    },
   }
 }
 
 /** Register the settings, update, output and conversation-switch routes on DSH's authenticated fetch seam. */
-export function registerUiRoutes(uiCtx, { ctx, config, chat, fetchImpl, currentVersion = PLUGIN_VERSION, timeoutMs } = {}) {
-  const bridge = createUiBridge({ ctx, config, chat, fetchImpl, currentVersion, timeoutMs })
+export function registerUiRoutes(uiCtx, { ctx, config, chat, runs, fetchImpl, currentVersion = PLUGIN_VERSION, timeoutMs } = {}) {
+  const bridge = createUiBridge({ ctx, config, chat, runs, fetchImpl, currentVersion, timeoutMs })
   const connection = uiCtx?.connection ?? uiCtx
   if (!connection?.fetch || typeof connection.fetch.register !== 'function') {
     throw new FlowError('UI_CONNECTION_UNAVAILABLE', 'DSH connection.fetch is unavailable; the settings UI routes could not be registered')
@@ -242,6 +285,28 @@ export function registerUiRoutes(uiCtx, { ctx, config, chat, fetchImpl, currentV
           return json({ ok: false, status: 'error', error: { code: 'INVALID_JSON', message: 'request body must be {"sessionId": "...", "enabled": true|false}' } }, 400)
         }
         return json(await bridge.setChatEnabled({ sessionId: body.sessionId, enabled: body.enabled }))
+      })
+      route(UI_ROUTES.runConsole, ['GET'], async (request) => {
+        const params = new URL(request.url).searchParams
+        return json(await bridge.getRunConsole({ sessionId: params.get('sessionId') ?? undefined }))
+      })
+      route(UI_ROUTES.runStart, ['POST'], async (request) => {
+        const body = await readJson(request)
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+          return json({ ok: false, status: 'error', error: { code: 'INVALID_JSON', message: 'request body must be {"sessionId":"...","workflow":"...","inputs":{...}}' } }, 400)
+        }
+        return json(await bridge.startRunFromUi({ sessionId: body.sessionId, workflow: body.workflow, inputs: body.inputs }))
+      })
+      route(UI_ROUTES.runStatus, ['GET'], async (request) => {
+        const params = new URL(request.url).searchParams
+        return json(await bridge.getUiRunStatus({ sessionId: params.get('sessionId') ?? undefined, runId: params.get('runId') ?? undefined }))
+      })
+      route(UI_ROUTES.runCancel, ['POST'], async (request) => {
+        const body = await readJson(request)
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+          return json({ ok: false, status: 'error', error: { code: 'INVALID_JSON', message: 'request body must be {"sessionId":"...","runId":"..."}' } }, 400)
+        }
+        return json(await bridge.cancelUiRun({ sessionId: body.sessionId, runId: body.runId }))
       })
     } catch (error) {
       for (const dispose of disposers) void Promise.resolve(dispose()).catch(() => {})
