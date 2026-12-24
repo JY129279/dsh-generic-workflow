@@ -5,6 +5,7 @@
 import { createGenericWorkflowTool } from './src/tool.js'
 import { normalizePluginConfig } from './src/config.js'
 import { registerUiRoutes } from './src/ui-server.js'
+import { createChatController } from './src/chat-mode.js'
 
 export const name = 'generic-workflow'
 // sessionProjections is read opportunistically for usage; it is not a hard
@@ -20,11 +21,18 @@ export function apply(ctx, config = {}) {
   // sections keep historical defaults, so an unconfigured row is unchanged.
   const pluginConfig = normalizePluginConfig(config)
   ctx.tools.register(createGenericWorkflowTool(ctx, pluginConfig))
+  // Conversation-scoped switch for finished recipes. It only reads workspace
+  // recipes and stores its tiny preference under DSH_HOME; no workspace
+  // recipe, run or product is modified when the plugin loads or hot-reloads.
+  const chat = createChatController({ ctx, pluginConfig })
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => chat.dispose(), 'generic-workflow.chat-mode')
+  }
   // The HTTP UI API exists only in compositions with DSH's authenticated
   // connection seam (Web/Desktop); headless/CLI usage keeps working without it.
   if (typeof ctx.inject === 'function') {
     ctx.inject(['connection'], (uiCtx) => {
-      registerUiRoutes(uiCtx, { ctx, config: pluginConfig })
+      registerUiRoutes(uiCtx, { ctx, config: pluginConfig, chat })
     })
   }
 }

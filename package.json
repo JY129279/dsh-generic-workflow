@@ -1,7 +1,7 @@
 {
   "name": "dsh-generic-workflow",
-  "version": "0.3.0",
-  "description": "A DeepSeek Harness local workflow runner with bounded native subagents, command guardrails, provider usage observation, a real settings UI and native-hot-reload update checking.",
+  "version": "0.4.0",
+  "description": "A DeepSeek Harness local workflow runner with a conversation switch that runs finished recipes, bounded native subagents, command guardrails, provider usage observation, settings UI and hot-update support through DSH or the plugin market.",
   "license": "MIT",
   "author": "Generic Workflow contributors",
   "homepage": "https://github.com/JY129279/dsh-generic-workflow#readme",
@@ -54,9 +54,10 @@
   },
   "scripts": {
     "check": "node scripts/check.mjs",
-    "test": "node --test test/engine.test.mjs test/security-and-limits.test.mjs test/package-and-tool.test.mjs test/policy-observability.test.mjs test/cli.test.mjs test/subagent.test.mjs test/ui-update.test.mjs test/outputs.test.mjs",
+    "test": "node --test test/engine.test.mjs test/security-and-limits.test.mjs test/package-and-tool.test.mjs test/policy-observability.test.mjs test/cli.test.mjs test/subagent.test.mjs test/ui-update.test.mjs test/outputs.test.mjs test/chat-mode.test.mjs test/client-chat-market.test.mjs",
     "demo": "node examples/demo.mjs",
-    "benchmark": "node bench/benchmark.mjs"
+    "benchmark": "node bench/benchmark.mjs",
+    "release:pack": "node scripts/release-pack.mjs"
   },
   "bin": {
     "generic-workflow": "scripts/workflow-cli.mjs"
@@ -68,6 +69,9 @@
     "workflow",
     "agent-workflow",
     "local-first",
-    "token-efficiency"
+    "token-efficiency",
+    "conversation",
+    "hot-update",
+    "plugin-market"
   ]
 }

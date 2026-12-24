@@ -16,6 +16,8 @@ export const UI_ROUTES = Object.freeze({
   applyUpdate: `${UI_API_BASE}/updates/apply`,
   outputs: `${UI_API_BASE}/outputs`,
   outputContent: `${UI_API_BASE}/outputs/content`,
+  chatState: `${UI_API_BASE}/chat/state`,
+  chatToggle: `${UI_API_BASE}/chat/toggle`,
 })
 const MAX_JSON_BYTES = 16 * 1024
 
@@ -50,7 +52,7 @@ function errorPayload(error) {
  * Build the pure operation bridge. Tests can call these methods directly or
  * through the registered Request handlers with fake native services.
  */
-export function createUiBridge({ ctx, config, fetchImpl = globalThis.fetch, currentVersion = PLUGIN_VERSION, timeoutMs = 10_000 } = {}) {
+export function createUiBridge({ ctx, config, chat = null, fetchImpl = globalThis.fetch, currentVersion = PLUGIN_VERSION, timeoutMs = 10_000 } = {}) {
   let currentConfig = normalizePluginConfig(config)
   const manager = (() => {
     try { return typeof ctx?.get === 'function' ? ctx.get('pluginManager') : ctx?.pluginManager } catch { return undefined }
@@ -155,12 +157,31 @@ export function createUiBridge({ ctx, config, fetchImpl = globalThis.fetch, curr
         return errorPayload(error)
       }
     },
+    /** Composer switch: only a live conversation with finished recipes gets a visible control. */
+    async getChatState({ sessionId } = {}) {
+      try {
+        if (!chat || typeof chat.getState !== 'function') return { ok: true, visible: false, enabled: false, workflows: [] }
+        return chat.getState(sessionId)
+      } catch (error) {
+        return errorPayload(error)
+      }
+    },
+    async setChatEnabled({ sessionId, enabled } = {}) {
+      try {
+        if (!chat || typeof chat.setEnabled !== 'function') {
+          return { ok: false, status: 'error', error: { code: 'CHAT_MODE_UNAVAILABLE', message: 'the conversation switch is unavailable in this plugin composition' } }
+        }
+        return chat.setEnabled({ sessionId, enabled })
+      } catch (error) {
+        return errorPayload(error)
+      }
+    },
   }
 }
 
-/** Register the four routes on DSH's authenticated connection fetch seam. */
-export function registerUiRoutes(uiCtx, { ctx, config, fetchImpl, currentVersion = PLUGIN_VERSION, timeoutMs } = {}) {
-  const bridge = createUiBridge({ ctx, config, fetchImpl, currentVersion, timeoutMs })
+/** Register the settings, update, output and conversation-switch routes on DSH's authenticated fetch seam. */
+export function registerUiRoutes(uiCtx, { ctx, config, chat, fetchImpl, currentVersion = PLUGIN_VERSION, timeoutMs } = {}) {
+  const bridge = createUiBridge({ ctx, config, chat, fetchImpl, currentVersion, timeoutMs })
   const connection = uiCtx?.connection ?? uiCtx
   if (!connection?.fetch || typeof connection.fetch.register !== 'function') {
     throw new FlowError('UI_CONNECTION_UNAVAILABLE', 'DSH connection.fetch is unavailable; the settings UI routes could not be registered')
@@ -210,6 +231,17 @@ export function registerUiRoutes(uiCtx, { ctx, config, fetchImpl, currentVersion
         const maxBytes = rawMax === null ? 8192 : Number(rawMax)
         if (!Number.isInteger(maxBytes) || maxBytes < 256 || maxBytes > 32768) return json(errorPayload(new FlowError('INVALID_MAX_BYTES', 'maxBytes for output preview must be an integer from 256 to 32768')), 400)
         return json(await bridge.readOutput({ workspaceId: params.get('workspaceId') ?? undefined, runId: params.get('runId') ?? undefined, file: params.get('file') ?? undefined, maxBytes }))
+      })
+      route(UI_ROUTES.chatState, ['GET'], async (request) => {
+        const params = new URL(request.url).searchParams
+        return json(await bridge.getChatState({ sessionId: params.get('sessionId') ?? undefined }))
+      })
+      route(UI_ROUTES.chatToggle, ['POST'], async (request) => {
+        const body = await readJson(request)
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+          return json({ ok: false, status: 'error', error: { code: 'INVALID_JSON', message: 'request body must be {"sessionId": "...", "enabled": true|false}' } }, 400)
+        }
+        return json(await bridge.setChatEnabled({ sessionId: body.sessionId, enabled: body.enabled }))
       })
     } catch (error) {
       for (const dispose of disposers) void Promise.resolve(dispose()).catch(() => {})

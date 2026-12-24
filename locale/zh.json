@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Generic Workflow（通用工作流）",
-    "description": "在本机运行由你信任的通用工作流：一个主 agent 步骤、可选且有界的结构化 subagent（默认关闭）、命令护栏、provider usage 观测，以及只读 help/lint/inspect/outputs。插件页的真实设置界面会把护栏、子代理上限、预算提醒和最终产物发布设置保存到 DSH profile。可查看已完成工作流的最终文件、大小时间与发布位置，并在受控工作区相对目录发布脱敏副本（error/version/replace 重名策略），默认旧行为不变。版本更新通过公开 GitHub Release 检查，仅对 registry 安装调用 DSH 原生热更新，本地链接不会被自改。命令仍是可信本地代码，不是沙箱。",
+    "description": "在本机运行由你信任的通用工作流：一个主 agent 步骤、可选且有界的结构化 subagent（默认关闭）、命令护栏、provider usage 观测，以及只读 help/lint/inspect/outputs。对话输入框工具行新增“运行已完成的工作流”开关：只有当前工作区有制作完成的配方时才显示，按对话独立开关并生成路由提示词；热更新不会删改工作区配方、运行产物或已发布产品。插件页设置会保存护栏、子代理上限、预算提醒和产品发布，并可通过 dshmarket 公开更新 API 或 DSH 原生 registry 路径热更新/回滚；本地链接与直接本地包不会被自改。命令仍是可信本地代码，不是沙箱。",
     "detail": "docs/DETAIL.md"
   }
 }

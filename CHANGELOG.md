@@ -2,6 +2,30 @@
 
 本项目遵循语义化版本。日期以 Asia/Shanghai 为准。
 
+## [0.4.0] - 2026-12-25
+
+### Added
+
+- **对话内“运行已完成的工作流”开关（真实 DSH Client UI）**：注册到 `conversation.input.left` 槽（id `generic-workflow-run-completed`，order 20），位于输入框权限控件之后。自绘主题 token pill 开关 + `role="switch"` + `aria-checked`，中英双语。**只有当前 live 对话工作区至少有一份制作完成、结构完整的配方时才渲染**；空工作区、无配方、全是坏文件或缺模板时返回 `null` 不占位；轮询（3s）与窗口聚焦会感知配方新增/删除。
+- **按会话持久化与热更新恢复**：偏好只写 `$DSH_HOME/generic-workflow/chat-mode.json`，只存 sessionId/布尔值/时间；不写工作区、不进插件包。旧插件实例卸载撤销 section，新实例读回并重新挂到仍存活的 Agent；新/重开会话由 `agent/created` 恢复，`agent/disposed` 清理。Host Auth bridge 新增 `GET /api/generic-workflow/ui/chat/state?sessionId=…` 与 `POST …/chat/toggle {sessionId,enabled}`，严格校验会话 id/布尔并防御性失败。
+- **服务器生成的动态提示词**（`src/chat-mode.js`）：只读扫描 `.generic-workflow/workflows`，用 `realpath` 包含检查和 `normalizeWorkflow` 同源校验挑选“已完成”配方，要求 `render.template`/`agent.promptFile` 在配方目录内存在；检查模板/recipe 大小。仅输出名称、清洗后的单行描述与输入声明（secret 默认值不进入）。规则要求匹配时直接 `generic_workflow start` 原配方，不重设计/覆盖配方；缺必填项只问必要信息；`awaiting_agent` 完成并 `submit`；失败按错误码处理；无匹配不硬套；不伪造运行/产物；遇到 `COMMAND_APPROVAL_REQUIRED`/`COMMAND_DENIED`/`SUBAGENTS_DISABLED` 如实说明绝不绕过。上限 16 KiB、16 配方、每配方 24 输入；每次组装实时读取，空文本撤回。section `generic-workflow.completed-workflows` order 900、`interpolate:false`、`replacement/retirement:''`，避免配方描述里的 `{{model}}` 被 DSH 插值。
+- **dshmarket `UPDATE-API-V1` 同源热更新适配**：`client.js` 能力探测 `GET /dsh-market/api/v1/capabilities`，严格校验 schema/apiVersion/固定文档端点；`GET …/updates?name=…&force=1` 显示市场版本状态；点击后 `POST …/updates` 仅发送 `{packageName}`，轮询 `…/operations`，核对终态与实际 `installedVersion === targetVersion`，区分 `updated-hot` / `restart-required` / 取消 / 回滚 / 失败；仅当市场声明 `rollback.available` 时提供 `POST …/rollback`。不发送凭据/下载 URL、不跟随非受信端点、不自行下载/覆盖运行中代码；无市场 API 时降级为说明，不影响 DSH 原生通道。旧 Host 响应缺少字段、旧 Client 不识别新路由时均安全降级隐藏。
+- **发布打包工具** `npm run release:pack` / `scripts/release-pack.mjs`：核对 `package.json` 与 `PLUGIN_VERSION` 一致，`npm pack --pack-destination release --json`，生成版本化资产 `dsh-generic-workflow-0.4.0.tgz`、同字节浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`（size/sha256/integrity/文件数/源码 commit 与 dirty 标记）。`release/` 被 git/npm 忽略，不进入插件包。
+- **文档**：`docs/CHAT_MODE.md`（实际生成的完整提示词、显示/就绪条件、数据位置、边界）、`docs/HOT_UPDATE.md`（两条更新通道、dshmarket 浮动资产/目录前提、数据边界、实测/未实测）、`docs/RELEASE_CHECKLIST_0.4.0.md`（外部发布与独立验收清单）；README 顶部、UI/更新边界、已知局限、locale 元数据同步。
+
+### Changed
+
+- 版本 `0.4.0`（`package.json`、`src/config.js`、locale、README）；`generic_workflow` 工具名、9 个 action、schema/description 与旧配方语义保持兼容，未新增模型工具或运行时 npm 依赖。
+- `index.js` 在注册工具后创建 chat controller，并用 `ctx.effect` 清理其 section/监听；仅在存活 Agent 的 `agent.ctx.systemPrompt` 注册，不修改全局提示词，不改写 `cordis.patch.yml`。
+- `src/ui-server.js` 路由由 6 个增至 8 个（chat/state、chat/toggle），bridge 支持注入 controller；测试确认全部 8 条由 effect 释放。
+
+### Data safety / Verified
+
+- **配方与产品不会被热更新触碰**：0.4.0 无安装脚本、启动迁移、清理逻辑；更新路径只替换插件包文件，偏好独立在 DSH_HOME。`test/chat-mode.test.mjs` 用真实引擎创建配方、完成运行并发布产品，记录整个工作区 SHA-256；模拟插件实例卸载/重建后所有既存配方、运行产物、发布副本逐字节一致，`outputs` 仍可预览、旧配方仍可再次运行生成独立新产品。旧 v0.1–0.3 state/产物读取代码保持不变。
+- **最终离线验证**（本次实际执行，输出以交付总结为准）：`npm run check`、`npm test` **66 项通过 / 0 失败 / 0 跳过**（原 57 + 新 9）、`npm run demo`、`npm run benchmark`、`npm run release:pack`；解包核对 tarball 版本/内容/校验和无缓存文件。
+- **live DSH Desktop 0.3.0-rc.2 实测**：当前工作副本经 `link:` 挂载。`plugin_manager set_plugin(include:generic-workflow, enabled:true)` 重新组合后 Host 报告 `0.4.0`，Client HMR 在 `conversation.input.left` 出现活跃 occupant。用临时 agent-only 配方验证：当前对话出现开关并显示 `1 个可用`；打开“新会话”，实际点击开关 ON（蓝色/滑块右移/主题 token），`$DSH_HOME/generic-workflow/chat-mode.json` 写入该会话 `enabled:true`；再次重新组合仍显示 ON；点击 OFF 后状态清空；删除临时配方后 3 秒轮询内整个开关消失。临时配方/状态随后清理。没有向模型发送测试消息，未消耗模型 token 验证实际路由回复。
+- **未在真实线上 dshmarket Apply**：本机 desktop profile 的 dshmarket `installed:false`，公开最新 Release 仍 v0.3.0，npm 无登录，且本机目录缓存中本插件 tarball 为固定旧版资产；dshmarket 源码表明固定旧版条目不构成可自动更新来源。因此线上市场更新仍需发布 Release + 更新上游目录为浮动资产（或发布 npm 包）；实际市场 API 适配以同形 fake 响应覆盖成功/热刷新/重启/失败/取消/回滚/版本不匹配/忙/超时/临时断连/非法端点，未把 fake 结果当成线上成功。详见 `docs/HOT_UPDATE.md`。
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

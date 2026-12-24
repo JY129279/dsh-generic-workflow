@@ -7,3 +7,4 @@ test/.tmp/
 bench/.work/
 *.tgz
 *.tmp
+release/

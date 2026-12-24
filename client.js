@@ -15,6 +15,8 @@ window.__ModuleLoader__.load({
     const NS = 'genericWorkflow'
     const API = '/api/generic-workflow/ui'
     const PACKAGE = 'dsh-generic-workflow'
+    const MARKET_API = '/dsh-market/api/v1'
+    const MARKET_SCHEMA = 'dsh-market/update-api/v1'
 
     const zh = {
       title: 'Generic Workflow 设置',
@@ -110,6 +112,24 @@ window.__ModuleLoader__.load({
       filesTruncated: '预览已按字节上限截断；完整内容保留在上面显示的受控路径。',
       filesGenerated: '生成时间',
       filesSize: '大小',
+      chatSwitchLabel: '运行已完成的工作流',
+      chatOff: '已关闭',
+      chatOn: '已开启',
+      chatCount: '个可用',
+      chatHint: '开启后，助手会在本轮优先匹配并运行当前工作区已制作完成的工作流；没有可用配方时本开关自动隐藏。',
+      chatToggleFailed: '切换失败，请重试。',
+      marketTitle: '插件市场热更新',
+      marketProbing: '正在探测插件市场…',
+      marketUnavailable: '当前未启用提供更新 API 的 dshmarket，或本安装不在其管理范围内；仍可使用上面的 DSH 原生更新。',
+      marketUpToDate: '插件市场报告已是最新版本。',
+      marketAvailable: '插件市场发现可用更新',
+      marketCheckFailed: '插件市场检查失败',
+      marketApply: '通过插件市场热更新',
+      marketApplying: '插件市场正在更新并热重载…',
+      marketStartFailed: '启动插件市场更新失败，当前安装未被该操作更改。',
+      marketTimeout: '等待插件市场更新结果超时；市场可能仍在后台安装，请刷新页面后重新检查版本。',
+      rollback: '回滚此次更新',
+      rollingBack: '正在回滚…',
     }
     const en = {
       title: 'Generic Workflow settings',
@@ -205,6 +225,24 @@ window.__ModuleLoader__.load({
       filesTruncated: 'The preview was truncated at the byte limit; the full content stays at the controlled path shown above.',
       filesGenerated: 'Generated',
       filesSize: 'Size',
+      chatSwitchLabel: 'Run completed workflows',
+      chatOff: 'Off',
+      chatOn: 'On',
+      chatCount: 'ready',
+      chatHint: 'When on, the assistant matches and runs workflows already finished in this workspace. The switch hides itself when no finished recipe is available.',
+      chatToggleFailed: 'Could not change the switch. Try again.',
+      marketTitle: 'Plugin Market hot updates',
+      marketProbing: 'Probing the plugin market…',
+      marketUnavailable: 'No dshmarket with the update API is active, or this install is outside its management. DSH native updates above remain available.',
+      marketUpToDate: 'The plugin market reports the latest version.',
+      marketAvailable: 'The plugin market found an update',
+      marketCheckFailed: 'Plugin market check failed',
+      marketApply: 'Hot update through Plugin Market',
+      marketApplying: 'Plugin Market is updating and hot reloading…',
+      marketStartFailed: 'Could not start the Plugin Market update; that operation did not change this installation.',
+      marketTimeout: 'Timed out waiting for the market operation; it may still be installing in the background. Refresh and check versions again.',
+      rollback: 'Roll back this update',
+      rollingBack: 'Rolling back…',
     }
 
     const C = {
@@ -248,6 +286,13 @@ window.__ModuleLoader__.load({
       meta: { display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', columnGap: 14, rowGap: 5 },
       code: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 12, color: C.secondary, overflowWrap: 'anywhere' },
       badge: { display: 'inline-flex', alignItems: 'center', borderRadius: 999, padding: '1px 9px', border: `1px solid ${C.border}`, color: C.secondary, fontSize: 12 },
+      chatRow: { display: 'inline-flex', alignItems: 'center', gap: 8, height: 28, padding: '0 2px', color: C.secondary, fontSize: 12, lineHeight: 1.4, whiteSpace: 'nowrap' },
+      chatShell: { display: 'inline-flex', alignItems: 'center', gap: 7, padding: 0, margin: 0, minWidth: 0, border: 'none', background: 'transparent', color: C.secondary, font: 'inherit', fontSize: 12, lineHeight: 1.4, whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none' },
+      chatTrack: { display: 'inline-flex', alignItems: 'center', flex: '0 0 auto', boxSizing: 'border-box', width: 34, height: 20, padding: 2, borderRadius: 999, border: `1px solid ${C.borderStrong}`, background: C.inset, transition: 'background 120ms ease, border-color 120ms ease' },
+      chatThumb: { display: 'block', width: 14, height: 14, borderRadius: '50%', background: C.secondary, transform: 'translateX(0)', transition: 'transform 120ms ease, background 120ms ease' },
+      chatText: { color: C.secondary, fontWeight: 500 },
+      chatBadgeOn: { color: C.brand, borderColor: C.brand },
+      chatError: { color: C.error },
     }
 
     function clone(value) {
@@ -297,6 +342,182 @@ window.__ModuleLoader__.load({
       return value
     }
 
+    // ---- Optional dshmarket UPDATE-API-V1 adapter (same-origin, feature-detected) ----
+    // Market-installed tarball builds are not updatable through DSH's native
+    // registry path. The Market owns install, rollback and hot reload; this
+    // page only discovers capabilities and follows its public v1 contract.
+    const MARKET_ENDPOINTS = {
+      updates: '/dsh-market/api/v1/updates',
+      operations: '/dsh-market/api/v1/operations',
+      rollback: '/dsh-market/api/v1/rollback',
+    }
+    const MARKET_TERMINAL = ['succeeded', 'failed', 'cancelled', 'rolled-back']
+
+    function marketText(value, limit = 420) {
+      return typeof value === 'string' ? value.replace(/[\r\n]+/g, ' ').trim().slice(0, limit) : ''
+    }
+
+    async function marketJson(response) {
+      try { return await response.json() } catch { return null }
+    }
+
+    async function marketCapabilities(fetchImpl = globalThis.fetch) {
+      try {
+        const response = await fetchImpl(`${MARKET_API}/capabilities`, { method: 'GET', credentials: 'same-origin', cache: 'no-store' })
+        if (!response.ok) return null
+        const value = await marketJson(response)
+        if (value?.schema !== MARKET_SCHEMA || value.apiVersion !== 1) return null
+        if (!value.features || typeof value.features !== 'object' || !value.endpoints || typeof value.endpoints !== 'object') return null
+        for (const key of Object.keys(MARKET_ENDPOINTS)) {
+          if (value.endpoints[key] !== MARKET_ENDPOINTS[key]) return null
+        }
+        return {
+          marketVersion: typeof value.marketVersion === 'string' ? value.marketVersion : null,
+          runtime: typeof value.runtime === 'string' ? value.runtime : null,
+          features: value.features,
+          endpoints: MARKET_ENDPOINTS,
+        }
+      } catch { return null }
+    }
+
+    async function marketCheckStatus({ fetchImpl = globalThis.fetch } = {}) {
+      const capabilities = await marketCapabilities(fetchImpl)
+      if (!capabilities || capabilities.features.check !== true) {
+        return { available: false, status: 'unavailable', latestVersion: null, installedVersion: null }
+      }
+      let response
+      try {
+        response = await fetchImpl(`${capabilities.endpoints.updates}?name=${encodeURIComponent(PACKAGE)}&force=1`, { method: 'GET', credentials: 'same-origin', cache: 'no-store' })
+      } catch (error) {
+        return { available: true, status: 'error', latestVersion: null, installedVersion: null, message: marketText(error?.message ?? error) || 'network error' }
+      }
+      const value = await marketJson(response)
+      if (response.status === 404) return { available: false, status: 'unavailable', latestVersion: null, installedVersion: null }
+      if (!response.ok) {
+        return { available: true, status: 'error', latestVersion: null, installedVersion: null, message: marketText(value?.error ?? value?.failure?.message) || `HTTP ${response.status}` }
+      }
+      const pkg = value?.package
+      if (value?.schema !== MARKET_SCHEMA || !pkg || pkg.name !== PACKAGE) {
+        return { available: true, status: 'error', latestVersion: null, installedVersion: null, message: 'invalid response from the market update API' }
+      }
+      const updateAvailable = pkg.updateAvailable === true
+      if (updateAvailable && typeof pkg.latestVersion !== 'string') {
+        return { available: true, status: 'error', latestVersion: null, installedVersion: null, message: 'market response has no target version' }
+      }
+      return {
+        available: true,
+        status: updateAvailable ? 'available' : 'up-to-date',
+        installedVersion: typeof pkg.installedVersion === 'string' ? pkg.installedVersion : null,
+        latestVersion: typeof pkg.latestVersion === 'string' ? pkg.latestVersion : null,
+        source: typeof pkg.source === 'string' ? pkg.source : null,
+        updateAvailable,
+      }
+    }
+
+    function marketFailure(message, code, extra = {}) {
+      return { ok: false, status: 'error', code, message, ...extra }
+    }
+
+    function marketOperationResult(operation, { operationId, expectedVersion, targetVersion } = {}) {
+      const outcome = operation?.outcome && typeof operation.outcome === 'object' ? operation.outcome : {}
+      const rollbackAvailable = outcome.rollback?.available === true
+      const extra = { operationId: operationId ?? operation?.operationId ?? null, rollbackAvailable, market: operation }
+      const state = operation?.state
+      if (state === 'succeeded') {
+        const to = typeof operation.installedVersion === 'string' ? operation.installedVersion : null
+        if (typeof targetVersion === 'string' && to !== targetVersion) {
+          return marketFailure(`The market reported success but installed ${to ?? 'an unknown version'} instead of ${targetVersion}. Check the installed version before retrying.`, 'UPDATE_VERSION_MISMATCH', extra)
+        }
+        const from = typeof operation.beforeVersion === 'string' ? operation.beforeVersion : (typeof expectedVersion === 'string' ? expectedVersion : null)
+        if (outcome.restartRequired === true) {
+          return { ok: true, status: 'restart-required', from, to, ...extra, message: `Installed ${PACKAGE} ${from ?? ''} → ${to ?? targetVersion} through dshmarket; the market reports that a restart is required.`.replace(/\s+/g, ' ') }
+        }
+        const hot = outcome.refreshRequired === true
+        return { ok: true, status: 'updated-hot', from, to, ...extra, message: `Updated ${PACKAGE} ${from ?? ''} → ${to ?? targetVersion} through dshmarket${hot ? '; hot reload/refresh was requested and no restart is required' : '; the market reported no restart required'}.`.replace(/\s+/g, ' ') }
+      }
+      if (state === 'cancelled') return marketFailure('The Plugin Market update was cancelled. Check the installed version before retrying.', 'UPDATE_CANCELLED', { ...extra, rollbackAvailable: false })
+      if (state === 'rolled-back') return marketFailure(`The Plugin Market rolled back to ${operation.installedVersion ?? 'the previous version'}; the requested update is not installed.`, 'UPDATE_ROLLED_BACK', extra)
+      if (state === 'failed') {
+        const failure = operation.failure && typeof operation.failure === 'object' ? operation.failure : {}
+        const message = marketText(failure.message) || 'The Plugin Market reported that the update failed.'
+        return marketFailure(message, marketText(failure.code, 80) || 'UPDATE_FAILED', { ...extra, retryable: failure.retryable === true })
+      }
+      return marketFailure(`Unknown market operation state: ${String(state ?? 'missing')}. Check the installed version before retrying.`, 'UPDATE_UNKNOWN_STATE', extra)
+    }
+
+    async function marketApplyUpdate({ targetVersion, expectedVersion, fetchImpl = globalThis.fetch, sleepImpl = delay, pollAttempts = 240, pollIntervalMs = 500, onProgress = null } = {}) {
+      const capabilities = await marketCapabilities(fetchImpl)
+      if (!capabilities || capabilities.features.update !== true) {
+        return marketFailure('The Plugin Market update API is unavailable or does not support updates. Nothing was changed by this page.', 'UPDATE_MARKET_UNAVAILABLE')
+      }
+      let response
+      try {
+        response = await fetchImpl(capabilities.endpoints.updates, {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ packageName: PACKAGE }),
+        })
+      } catch (error) {
+        return marketFailure(`Could not reach the Plugin Market update endpoint: ${marketText(error?.message ?? error) || 'network error'}. Check the Plugins page before retrying.`, 'UPDATE_REQUEST_FAILED')
+      }
+      const admitted = await marketJson(response)
+      const operationId = admitted?.operation?.operationId
+      if (!response.ok || typeof operationId !== 'string' || operationId.length === 0) {
+        const failure = admitted?.failure && typeof admitted.failure === 'object' ? admitted.failure : {}
+        return marketFailure(marketText(failure.message) || marketText(admitted?.error) || `Plugin Market refused the update (HTTP ${response.status}).`, marketText(failure.code, 80) || 'UPDATE_REJECTED', { retryable: failure.retryable === true })
+      }
+      let operation = admitted.operation
+      let idlePolls = 0
+      for (let poll = 0; !MARKET_TERMINAL.includes(operation?.state); poll++) {
+        if (poll >= pollAttempts) {
+          return marketFailure(`Timed out waiting for Plugin Market operation ${operationId}; it may still be running. Refresh and check the installed version before retrying.`, 'UPDATE_STATUS_UNKNOWN', { operationId, rollbackAvailable: false })
+        }
+        await sleepImpl(pollIntervalMs)
+        let progressResponse
+        try {
+          progressResponse = await fetchImpl(`${capabilities.endpoints.operations}?operationId=${encodeURIComponent(operationId)}`, { method: 'GET', credentials: 'same-origin', cache: 'no-store' })
+        } catch {
+          idlePolls += 1
+          if (idlePolls >= 5) return marketFailure(`Lost contact while polling Plugin Market operation ${operationId}; it may still be running. Refresh and check the installed version.`, 'UPDATE_STATUS_UNKNOWN', { operationId, rollbackAvailable: false })
+          continue
+        }
+        if (progressResponse.status === 404) {
+          return marketFailure(`Plugin Market no longer knows operation ${operationId}; the host may have restarted. Check the installed version.`, 'UPDATE_STATUS_UNKNOWN', { operationId, rollbackAvailable: false })
+        }
+        const progress = await marketJson(progressResponse)
+        if (!progressResponse.ok || progress?.schema !== MARKET_SCHEMA || !progress?.operation) {
+          idlePolls += 1
+          if (idlePolls >= 5) return marketFailure(`Could not read progress for Plugin Market operation ${operationId} (HTTP ${progressResponse.status}). Check the installed version.`, 'UPDATE_STATUS_UNKNOWN', { operationId, rollbackAvailable: false })
+          continue
+        }
+        idlePolls = 0
+        operation = progress.operation
+        if (typeof onProgress === 'function') { try { onProgress(operation) } catch { /* UI progress is advisory */ } }
+      }
+      return marketOperationResult(operation, { operationId, expectedVersion, targetVersion })
+    }
+
+    async function marketRollback({ operationId, fetchImpl = globalThis.fetch } = {}) {
+      if (typeof operationId !== 'string' || operationId.length === 0) return marketFailure('No market operation is available to roll back.', 'UPDATE_ROLLBACK_UNAVAILABLE')
+      const capabilities = await marketCapabilities(fetchImpl)
+      if (!capabilities || capabilities.features.rollback !== true) return marketFailure('The Plugin Market rollback API is unavailable. Nothing was changed.', 'UPDATE_ROLLBACK_UNAVAILABLE')
+      let response
+      try {
+        response = await fetchImpl(capabilities.endpoints.rollback, {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store',
+          headers: { 'content-type': 'application/json' }, body: JSON.stringify({ operationId }),
+        })
+      } catch (error) {
+        return marketFailure(`Could not reach the Plugin Market rollback endpoint: ${marketText(error?.message ?? error) || 'network error'}. Check the Plugins page.`, 'UPDATE_ROLLBACK_FAILED')
+      }
+      const value = await marketJson(response)
+      if (!response.ok || value?.operation?.state !== 'rolled-back') {
+        return marketFailure(marketText(value?.error) || marketText(value?.operation?.outcome?.rollback?.detail) || `Plugin Market rollback did not complete (HTTP ${response.status}).`, 'UPDATE_ROLLBACK_FAILED', { operationId })
+      }
+      const installed = typeof value.operation.installedVersion === 'string' ? value.operation.installedVersion : null
+      return { ok: true, status: 'rolled-back', rolledBack: true, operationId, installedVersion: installed, rollbackAvailable: false, market: value.operation, message: `Plugin Market rolled back operation ${operationId}${installed ? `; installed version is ${installed}` : ''}.` }
+    }
+
     function draftProblem(draft, t) {
       if (!Number.isInteger(draft.subagents.maxCount) || draft.subagents.maxCount < 1 || draft.subagents.maxCount > 4) return t('validationCount')
       if (!Number.isInteger(draft.subagents.maxConcurrency) || draft.subagents.maxConcurrency < 1 || draft.subagents.maxConcurrency > 2) return t('validationConcurrency')
@@ -320,6 +541,82 @@ window.__ModuleLoader__.load({
       })
     }
 
+    /** Pure visibility predicate: a switch is shown only for confirmed finished recipes in this conversation. */
+    function chatToggleVisible(state) {
+      return Boolean(state && state.visible === true && Array.isArray(state.workflows) && state.workflows.length > 0)
+    }
+
+    /**
+     * Compact switch in the composer tool row. It stays out of the DOM entirely
+     * until the Host confirms that this conversation has at least one finished
+     * recipe, so a new/empty workspace sees no workflow control at all.
+     */
+    function GenericWorkflowChatToggle(props) {
+      const tr = typeof props?.t === 'function' ? props.t : key => (zh[key] ?? en[key] ?? key)
+      const sessionId = typeof props?.sessionId === 'string' ? props.sessionId : ''
+      const [state, setState] = useState(null)
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState(null)
+      const alive = useRef(true)
+      const currentSession = useRef(sessionId)
+      useEffect(() => {
+        alive.current = true
+        currentSession.current = sessionId
+        setState(null)
+        setError(null)
+        setBusy(false)
+        if (!sessionId) return () => { alive.current = false }
+        const refresh = async () => {
+          try {
+            const value = await api(`/chat/state?sessionId=${encodeURIComponent(sessionId)}`)
+            if (alive.current && currentSession.current === sessionId) setState(value)
+          } catch { /* transient failures keep the last confirmed state; never invent a visible switch */ }
+        }
+        void refresh()
+        const timer = setInterval(() => {
+          if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void refresh()
+        }, 3000)
+        const onFocus = () => { void refresh() }
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('focus', onFocus)
+        return () => {
+          alive.current = false
+          clearInterval(timer)
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', onFocus)
+        }
+      }, [sessionId])
+      if (!sessionId || !chatToggleVisible(state)) return null
+      const change = async (next) => {
+        if (busy) return
+        setBusy(true)
+        setError(null)
+        try {
+          const value = await api('/chat/toggle', { method: 'POST', body: { sessionId, enabled: next } })
+          if (alive.current && currentSession.current === sessionId) setState(value ?? null)
+        } catch {
+          if (alive.current) setError(tr('chatToggleFailed'))
+        } finally {
+          if (alive.current) setBusy(false)
+        }
+      }
+      const enabled = state.enabled === true
+      const onToggle = () => { if (!busy) void change(!enabled) }
+      return h('div', {
+        style: styles.chatRow, title: tr('chatHint'),
+        'data-generic-workflow-chat': enabled ? 'on' : 'off',
+        'data-generic-workflow-chat-count': String(state.workflows.length),
+      },
+      h('button', {
+        type: 'button', role: 'switch', 'aria-checked': enabled,
+        'aria-label': `${tr('chatSwitchLabel')} — ${enabled ? tr('chatOn') : tr('chatOff')}`,
+        disabled: busy, style: { ...styles.chatShell, ...(busy ? styles.disabled : {}) }, onClick: onToggle,
+      },
+      h('span', { 'aria-hidden': true, style: { ...styles.chatTrack, ...(enabled ? { background: C.brand, borderColor: C.brand } : {}) } },
+        h('span', { 'aria-hidden': true, style: { ...styles.chatThumb, ...(enabled ? { transform: 'translateX(14px)', background: C.surface } : {}) } })),
+      h('span', { style: { ...styles.chatText, ...(enabled ? { color: C.brand } : {}) } }, tr('chatSwitchLabel')),
+      h('span', { style: { ...styles.badge, ...(enabled ? styles.chatBadgeOn : {}) } }, `${state.workflows.length} ${tr('chatCount')}`)),
+      error ? h('span', { role: 'alert', style: styles.chatError }, error) : null)
+    }
+
     function Card({ title, description, children }) {
       return h('section', { style: styles.card },
         h('div', null, h('h3', { style: styles.sectionTitle }, title), description ? h('p', { style: { ...styles.sectionDesc, marginTop: 4 } }, description) : null),
@@ -339,6 +636,7 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState(null)
       const [update, setUpdate] = useState(null)
       const [updateResult, setUpdateResult] = useState(null)
+      const [market, setMarket] = useState(null)
       const [outputsView, setOutputsView] = useState({ loading: false, loaded: false, error: null, workspace: null, runs: [] })
       const [outputWorkspaceId, setOutputWorkspaceId] = useState('')
       const [preview, setPreview] = useState(null)
@@ -369,6 +667,7 @@ window.__ModuleLoader__.load({
           setState({ ...value, config: normalized })
           setDraft(clone(normalized))
           setUpdate(value.update ?? null)
+          void marketCheckStatus().then(result => { if (mounted.current) setMarket(result) }).catch(() => { if (mounted.current) setMarket({ available: false, status: 'unavailable' }) })
           void loadOutputs(value.workspaces?.[0]?.id ?? '')
         } catch (error) {
           if (mounted.current) setLoadError(error?.message ?? String(error))
@@ -418,19 +717,23 @@ window.__ModuleLoader__.load({
       const checkUpdates = async () => {
         setBusy('check')
         setUpdateResult(null)
-        try {
-          const result = await api('/updates/check', { method: 'POST', body: {} })
-          if (!mounted.current) return
+        const [hostOutcome, marketOutcome] = await Promise.allSettled([
+          api('/updates/check', { method: 'POST', body: {} }),
+          marketCheckStatus(),
+        ])
+        if (!mounted.current) return
+        setMarket(marketOutcome.status === 'fulfilled' ? marketOutcome.value : { available: false, status: 'unavailable' })
+        if (hostOutcome.status === 'fulfilled') {
+          const result = hostOutcome.value
           setUpdate(previous => ({ ...(previous ?? {}), currentVersion: result.currentVersion ?? previous?.currentVersion, latestCheck: result, native: result.native ?? previous?.native }))
-        } catch (error) {
-          if (!mounted.current) return
+        } else {
+          const error = hostOutcome.reason
           setUpdateResult({ ok: false, status: 'error', message: error?.message ?? String(error) })
           if (error?.payload?.status === 'error' && error.payload.error) {
             setUpdate(previous => ({ ...(previous ?? {}), currentVersion: error.payload.currentVersion ?? previous?.currentVersion, latestCheck: error.payload, native: error.payload.native ?? previous?.native }))
           }
-        } finally {
-          if (mounted.current) setBusy(null)
         }
+        if (mounted.current) setBusy(null)
       }
       const applyUpdate = async () => {
         setBusy('apply')
@@ -468,6 +771,40 @@ window.__ModuleLoader__.load({
           if (mounted.current) setBusy(null)
         }
       }
+      const applyMarketUpdate = async () => {
+        if (busy || !market?.available || market.status !== 'available' || !market.latestVersion) return
+        setBusy('market-apply')
+        setUpdateResult(null)
+        try {
+          const result = await marketApplyUpdate({ targetVersion: market.latestVersion, expectedVersion: version })
+          if (!mounted.current) return
+          setUpdateResult(result)
+          if (result.ok) {
+            setMarket(previous => ({ ...(previous ?? { available: true }), status: 'up-to-date', installedVersion: result.to ?? previous?.installedVersion, latestVersion: result.to ?? previous?.latestVersion, updateAvailable: false }))
+            // The market may replace this client bundle; refresh non-fatally.
+            void load()
+          }
+        } catch (error) {
+          if (mounted.current) setUpdateResult({ ok: false, status: 'error', message: `${tr('marketStartFailed')} ${error?.message ?? error}` })
+        } finally {
+          if (mounted.current) setBusy(null)
+        }
+      }
+      const rollbackMarketUpdate = async () => {
+        const operationId = updateResult?.operationId
+        if (busy || !operationId) return
+        setBusy('rollback')
+        try {
+          const result = await marketRollback({ operationId })
+          if (!mounted.current) return
+          setUpdateResult(result)
+          if (result.ok) void load()
+        } catch (error) {
+          if (mounted.current) setUpdateResult({ ok: false, status: 'error', code: 'UPDATE_ROLLBACK_FAILED', message: error?.message ?? String(error) })
+        } finally {
+          if (mounted.current) setBusy(null)
+        }
+      }
 
       const check = update?.latestCheck
       const native = check?.native ?? update?.native
@@ -478,6 +815,11 @@ window.__ModuleLoader__.load({
         : check.status === 'up-to-date' ? tr('upToDate')
           : check.status === 'available' ? `${tr('available')}: ${check.latestVersion}`
             : check.error?.message ?? check.message ?? tr('checkFailed')
+      const marketStatusText = !market ? tr('marketProbing')
+        : !market.available ? tr('marketUnavailable')
+          : market.status === 'available' ? `${tr('marketAvailable')}: ${market.installedVersion ?? '?'} → ${market.latestVersion}`
+            : market.status === 'up-to-date' ? `${tr('marketUpToDate')}${market.installedVersion ? ` (${market.installedVersion})` : ''}`
+              : `${tr('marketCheckFailed')}: ${market.message ?? tr('marketUnavailable')}`
 
       return h('div', { style: styles.root, 'data-generic-workflow-settings': 'ready' },
         h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 } },
@@ -556,7 +898,15 @@ window.__ModuleLoader__.load({
           h('div', { style: styles.actions },
             h('button', { type: 'button', style: { ...styles.button, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void checkUpdates() } }, busy === 'check' ? tr('checking') : tr('check')),
             check?.status === 'available' && check.canApply ? h('button', { type: 'button', style: { ...styles.primaryButton, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void applyUpdate() } }, busy === 'apply' ? tr('applying') : tr('apply')) : null),
-          updateResult ? h('div', { role: updateResult.ok ? 'status' : 'alert', style: { ...styles.notice, ...(updateResult.ok ? styles.success : styles.error) } }, updateResult.ok ? `${updateResult.message ?? tr('applyDone')}${updateResult.from ? ` (${updateResult.from} → ${updateResult.to})` : ''}` : (updateResult.message ?? updateResult.error?.message ?? 'Update failed.')) : null),
+          h('div', { 'data-generic-workflow-market': market?.available ? market.status : 'unavailable', style: { borderTop: `1px solid ${C.border}`, paddingTop: 10, display: 'grid', gap: 8 } },
+            h('span', { style: styles.label }, tr('marketTitle')),
+            h('div', { role: 'status', style: { ...styles.desc, ...(market?.status === 'available' ? styles.warn : market?.status === 'error' ? styles.error : {}) } }, marketStatusText),
+            market?.available && market.status === 'available' && market.latestVersion ? h('div', { style: styles.actions },
+              h('button', { type: 'button', style: { ...styles.primaryButton, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void applyMarketUpdate() } }, busy === 'market-apply' ? tr('marketApplying') : tr('marketApply'))) : null),
+          updateResult ? h('div', { role: updateResult.ok ? 'status' : 'alert', style: { ...styles.notice, ...(updateResult.ok ? styles.success : styles.error) } },
+            updateResult.ok ? `${updateResult.message ?? tr('applyDone')}${updateResult.from ? ` (${updateResult.from} → ${updateResult.to})` : ''}` : (updateResult.message ?? updateResult.error?.message ?? 'Update failed.'),
+            updateResult.rollbackAvailable && updateResult.operationId && updateResult.status !== 'rolled-back' ? h('div', { style: { marginTop: 8 } },
+              h('button', { type: 'button', style: { ...styles.button, ...(busy ? styles.disabled : {}) }, disabled: Boolean(busy), onClick: () => { void rollbackMarketUpdate() } }, busy === 'rollback' ? tr('rollingBack') : tr('rollback'))) : null) : null),
 
         h(Card, { title: tr('filesTitle'), description: tr('filesDesc') },
           state.workspaces?.length > 0 ? h('div', { style: styles.row },
@@ -614,9 +964,21 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config', key: PACKAGE, locale: NS,
         }, GenericWorkflowSettings)), 'generic-workflow.settings-slot')
+        // The switch lives beside the composer in the active conversation.
+        // It is hidden by its own render result when no finished recipe exists.
+        const ChatEntry = props => h(GenericWorkflowChatToggle, { ...props, t })
+        ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+          name: 'conversation.input.left', id: 'generic-workflow-run-completed', order: 20,
+          label: () => t('chatSwitchLabel'),
+        }, ChatEntry)), 'generic-workflow.chat-toggle-slot')
       },
       // Exported only for static/unit inspection by the package's tests.
-      _internals: { NS, API, zh, en, draftProblem, normalizeClientConfig, DEFAULT_CONFIG, GenericWorkflowSettings },
+      _internals: {
+        NS, API, MARKET_API, zh, en, draftProblem, normalizeClientConfig, DEFAULT_CONFIG,
+        GenericWorkflowSettings, GenericWorkflowChatToggle,
+        marketCapabilities, marketCheckStatus, marketApplyUpdate, marketRollback, marketOperationResult,
+        chatToggleVisible,
+      },
     }
   },
 })

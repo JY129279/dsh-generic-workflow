@@ -313,7 +313,9 @@ test('UI bridge: state -> validate/save via configEditor -> persisted config rea
       return undefined
     },
   }
-  const bridge = createUiBridge({ ctx, config: {}, fetchImpl, currentVersion: PLUGIN_VERSION })
+  // Exercise the real 0.3.0 → 0.4.0 upgrade handshake even though this checkout is 0.4.0.
+  assert.equal(PLUGIN_VERSION, '0.4.0')
+  const bridge = createUiBridge({ ctx, config: {}, fetchImpl, currentVersion: '0.3.0' })
   const initial = await bridge.getState()
   assert.equal(initial.ok, true)
   assert.equal(initial.meta.version, '0.3.0')
@@ -354,7 +356,7 @@ test('UI bridge: state -> validate/save via configEditor -> persisted config rea
   assert.equal(manager.calls.update.length, 0)
 })
 
-test('registered authenticated routes expose only the six scoped operations and reject malformed/oversized requests', async () => {
+test('registered authenticated routes expose only the eight scoped operations and reject malformed/oversized requests', async () => {
   let config = {}
   const entry = { id: 'generic-workflow' }
   const manager = fakeManager()
@@ -378,7 +380,18 @@ test('registered authenticated routes expose only the six scoped operations and 
       },
     },
   }
-  const dispose = registerUiRoutes(uiCtx, { ctx, config: {}, fetchImpl })
+  const chatCalls = []
+  const chat = {
+    getState(sessionId) {
+      chatCalls.push(['get', sessionId])
+      return { ok: true, visible: sessionId === 'session-1', enabled: false, workflows: sessionId === 'session-1' ? [{ name: 'digest' }] : [] }
+    },
+    setEnabled({ sessionId, enabled }) {
+      chatCalls.push(['set', sessionId, enabled])
+      return { ok: true, visible: true, enabled, workflows: [{ name: 'digest' }] }
+    },
+  }
+  const dispose = registerUiRoutes(uiCtx, { ctx, config: {}, fetchImpl, currentVersion: '0.3.0', chat })
   assert.equal(effects, 1)
   assert.deepEqual(routes.map(route => route.path).sort(), Object.values(UI_ROUTES).sort())
   assert.ok(routes.every(route => route.requestBody === 'buffered' && route.path.startsWith(`${UI_API_BASE}/`)))
@@ -389,6 +402,8 @@ test('registered authenticated routes expose only the six scoped operations and 
   assert.deepEqual(byPath[UI_ROUTES.applyUpdate].methods, ['POST'])
   assert.deepEqual(byPath[UI_ROUTES.outputs].methods, ['GET'])
   assert.deepEqual(byPath[UI_ROUTES.outputContent].methods, ['GET'])
+  assert.deepEqual(byPath[UI_ROUTES.chatState].methods, ['GET'])
+  assert.deepEqual(byPath[UI_ROUTES.chatToggle].methods, ['POST'])
 
   const getResponse = await byPath[UI_ROUTES.state].fetch(new Request(`http://127.0.0.1${UI_ROUTES.state}`))
   assert.equal(getResponse.status, 200)
@@ -419,8 +434,22 @@ test('registered authenticated routes expose only the six scoped operations and 
   const applied = await byPath[UI_ROUTES.applyUpdate].fetch(new Request(`http://127.0.0.1${UI_ROUTES.applyUpdate}`, { method: 'POST', body: JSON.stringify({ version: '0.4.0' }) }))
   assert.equal((await applied.json()).status, 'updated-hot')
   assert.equal(manager.calls.update.length, 1)
+
+  const visible = await (await byPath[UI_ROUTES.chatState].fetch(new Request(`http://127.0.0.1${UI_ROUTES.chatState}?sessionId=session-1`))).json()
+  assert.equal(visible.visible, true)
+  assert.equal(visible.enabled, false)
+  const hidden = await (await byPath[UI_ROUTES.chatState].fetch(new Request(`http://127.0.0.1${UI_ROUTES.chatState}?sessionId=session-empty`))).json()
+  assert.equal(hidden.visible, false)
+  assert.deepEqual(hidden.workflows, [])
+  const toggled = await (await byPath[UI_ROUTES.chatToggle].fetch(new Request(`http://127.0.0.1${UI_ROUTES.chatToggle}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'session-1', enabled: true }) }))).json()
+  assert.equal(toggled.ok, true)
+  assert.equal(toggled.enabled, true)
+  const badToggle = await byPath[UI_ROUTES.chatToggle].fetch(new Request(`http://127.0.0.1${UI_ROUTES.chatToggle}`, { method: 'POST', body: '[]' }))
+  assert.equal(badToggle.status, 400)
+  assert.equal((await badToggle.json()).error.code, 'INVALID_JSON')
+  assert.ok(chatCalls.some(call => call[0] === 'set' && call[1] === 'session-1' && call[2] === true))
   await dispose()
-  assert.equal(disposed, 6, 'all six routes dispose with the plugin effect')
+  assert.equal(disposed, 8, 'all eight routes dispose with the plugin effect')
 })
 
 test('browser Client module is a self-contained DSH lazy factory with real slot registration, bilingual copy and theme-token-only styling', async () => {
@@ -449,22 +478,31 @@ test('browser Client module is a self-contained DSH lazy factory with real slot 
       register(namespace, dicts) { assert.equal(namespace, 'genericWorkflow'); dictionaries.push(dicts); return disposer },
     },
     slots: {
-      inject(name, callback) { assert.equal(name, 'plugins.bundle.config'); return callback() },
+      inject(name, callback) {
+        assert.ok(['plugins.bundle.config', 'conversation.input.left'].includes(name), name)
+        return callback()
+      },
       register(options, component) { registrations.push({ options, component }); return disposer },
     },
   }
   exported.apply(ctx)
-  assert.equal(effects.length, 2)
+  assert.equal(effects.length, 3)
   assert.equal(dictionaries.length, 1)
   assert.deepEqual(Object.keys(dictionaries[0]).sort(), ['en', 'zh'])
   assert.deepEqual(Object.keys(dictionaries[0].en).sort(), Object.keys(dictionaries[0].zh).sort(), 'both locales cover the same keys')
   assert.ok(dictionaries[0].zh.askHint.includes('绝不 spawn'))
   assert.ok(dictionaries[0].en.applyReason.includes('Why this page will not apply it'))
-  assert.equal(registrations.length, 1)
+  assert.equal(registrations.length, 2)
   assert.equal(registrations[0].options.name, 'plugins.bundle.config')
   assert.equal(registrations[0].options.key, 'dsh-generic-workflow')
   assert.equal(registrations[0].options.locale, 'genericWorkflow')
   assert.equal(registrations[0].component, exported._internals.GenericWorkflowSettings)
+  assert.equal(registrations[1].options.name, 'conversation.input.left')
+  assert.equal(registrations[1].options.id, 'generic-workflow-run-completed')
+  assert.equal(registrations[1].options.order, 20)
+  assert.equal(typeof registrations[1].options.label, 'function')
+  assert.equal(typeof registrations[1].component, 'function')
+  assert.equal(typeof exported._internals.GenericWorkflowChatToggle, 'function')
   assert.equal(exported._internals.GenericWorkflowSettings({ view: 'summary' }), null)
   const internals = exported._internals
   const base = defaultPluginConfig()
