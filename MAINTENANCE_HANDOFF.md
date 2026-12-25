@@ -1,6 +1,6 @@
 # Generic Workflow 维护与更新交接手册
 
-> 交接快照时间：**2026-12-25 16:06（Asia/Shanghai）**。适用发布：**v0.5.1**。
+> 交接快照时间：**2026-12-25 16:09（Asia/Shanghai）**。适用发布：**v0.5.1**。
 > 本文面向后续维护者，记录当前真实状态、架构边界、发布/回滚/热更新流程、排查方法和已知缺口。
 > 文件放在仓库根目录，不在 `package.json` 的 `files` 白名单内，不会改变已发布 npm 包/tgz 的内容。
 
@@ -9,14 +9,14 @@
 | 项目 | 当前值 |
 |---|---|
 | 仓库 | <https://github.com/JY129279/dsh-generic-workflow>（MIT） |
-| 分支 / 产品发布提交 | `main` 跟踪 `origin/main`；`v0.5.1` 标签与产品的发布提交以 `git rev-parse v0.5.1^{commit}` 为准。本手册可能在标签之后继续更新；查当前 HEAD 用 `git log -1 --oneline` |
+| 分支 / 产品发布提交 | `main` 跟踪 `origin/main`；`v0.5.1` 标签与产品的发布提交为 `abf8b4272352bedfdf8909116eb5c52c6cdc77fa`。本手册在标签之后还有文档提交，不改变已发布包；查当前 HEAD 用 `git log -1 --oneline` |
 | 当前版本 | `0.5.1`（`package.json`、`src/config.js` 一致） |
-| 标签 | `v0.5.1`（发布提交见 `release/release-manifest.json` 的 `sourceCommit`） |
+| 标签 | `v0.5.1` annotated tag `f89fec3b3714b835582ce4773834a5f172bd069e`，解引用到发布提交 `abf8b4272352bedfdf8909116eb5c52c6cdc77fa`；本地与远端成功直推 |
 | 最新 GitHub Release | <https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.5.1>，正式版，4 个资产 |
-| 已发布 tgz | `dsh-generic-workflow-0.5.1.tgz` 与浮动名 `dsh-generic-workflow.tgz`，字节相同；大小与哈希以 `release/release-manifest.json` 为准 |
-| 已发布 SHA-256 | 见 `release/release-manifest.json` 的 `sha256` 与 `SHA256SUMS.txt`（打包后公开下载复核） |
-| 已发布 manifest | 发布时 `sourceDirty=false`，`sourceCommit` 为 v0.5.1 源码发布提交；文件数、大小与哈希由 `npm run release:pack` 写入 |
-| 插件市场目录 | 原条目 PR [#26353](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26353) 已合并；0.5.1 介绍更新 PR [#26494](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26494) 已提交，最终合并状态以 GitHub 为准 |
+| 已发布 tgz | `dsh-generic-workflow-0.5.1.tgz` 与浮动名 `dsh-generic-workflow.tgz`，各 **169,625 字节**，字节相同；公开匿名下载重算哈希通过 |
+| 已发布 SHA-256 | `0097c7ebaa87720f53850066db2164df48a5fa8ee39913c9c42b58db60fcb068` |
+| 已发布 manifest | `sourceCommit=abf8b4272352bedfdf8909116eb5c52c6cdc77fa`，`sourceDirty=false`，47 个文件，`unpackedSize=539194`；公开下载内容与本地一致 |
+| 插件市场目录 | 原条目 PR [#26353](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26353) 已合并；0.5.1 介绍更新 PR [#26494](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26494) 已提交且自动检查通过，截至快照待上游合并 |
 | 上游目录条目 | `data/plugins/JY129279__dsh-generic-workflow.yml` 的 `tarball` 指向浮动 Release 资产；0.5.1 描述更新见 PR #26494 |
 | npm registry | **未发布**；`npm view dsh-generic-workflow version` 在快照时返回 `E404`；本机无 npm 登录凭据 |
 | 运行时依赖 | 无 `dependencies`，只用 Node 内置模块；Node `>=20`，`engines.dsh: ^0.3.0-rc.2` |
@@ -347,7 +347,7 @@ git diff --check
 
 ## 9. 已知技术债与后续优先级
 
-1. **实机验收补全**：独立 profile 做真实隔离 child 成功/取消、真实 dshmarket 更新/回滚。两项都不应拿当前用户会话冒险。
+1. **实机验收补全**：0.5.1 已在独立会话完成真实模型隔离子任务正常/并发隔离与产品展示验收；取消等剩余分支和真实 dshmarket 更新/回滚仍需在独立 profile 补全，都不应拿当前用户会话冒险。
 2. **npm 发布路线未启用**：若产品需要原生 registry 更新，登录 npm、发布并同步目录策略；否则保持 GitHub Release 浮动资产路线。
 3. **旧 `chat-mode.js` 保留历史代码**：入口已不启用，但文件/旧设置仍在；未来大版本可评估迁移/清理方案，清理前要保证热更新不删用户 `chat-mode.json` 且旧测试/升级兼容。
 4. **运行控制台可扩展项**：失败步骤的“重试同一 run”（目前按钮语义是新建/重新运行）、历史 run 列表、无障碍/多语言/小屏优化、真实 usage 归属隔离子任务。不要以牺牲主上下文隔离为代价。
@@ -356,16 +356,16 @@ git diff --check
 
 ## 10. 交接完成检查表
 
-- [x] 产品发布提交与维护手册均已提交并推送到 `origin/main`；工作树干净，`v0.5.0` 标签、发布资产与运行时代码仍对应 `d228e5e…`，后续文档提交不改变已发布包。
-- [x] 标签 `v0.5.0`、正式 GitHub Release、4 个资产与公开哈希已核验。
-- [x] 上游市场条目已合并为浮动 Release 资产与最新文案。
-- [x] `release-manifest.json` 显示 `sourceDirty=false`、47 文件、与本地发布资产哈希一致。
-- [x] 测试 71/71、check 35 JS/7 JSON、demo、benchmark 通过。
+- [x] 产品发布提交 `abf8b42…` 已推送到 `origin/main`；`v0.5.1` 标签、发布资产与运行时代码对应此提交。维护交接文档在标签后更新并再次推送，不改变已发布 tgz。
+- [x] 标签 `v0.5.1`、正式 GitHub Release、4 个资产与公开哈希已匿名下载核验；tag 下 `package.json` 为 `0.5.1`。
+- [x] 仓库 About、README、包描述、双语 locale 与 Release 已改为 0.5.1 介绍；原市场条目已使用浮动 Release 资产，0.5.1 介绍更新 PR #26494 自动检查通过，等待上游合并。
+- [x] `release-manifest.json` 显示 `sourceDirty=false`、47 文件、169,625 字节；与本地及公开下载资产哈希一致。
+- [x] 测试 72/72、check 35 JS/7 JSON、demo、benchmark 通过。
 - [x] 工作区临时 smoke 配方、测试状态与临时目录已清理；未删除用户原有数据。
-- [ ] 维护者在独立测试会话完成真实付费模型隔离子任务验收。
+- [x] 0.5.1 在独立测试会话完成真实模型隔离子任务 4/4 步与主智能体运行中并发隔离验收，产品 toast 与 `digest.md` 已观察；取消等剩余分支由离线测试覆盖。
 - [ ] 维护者在真实市场管理的旧安装上完成线上 Apply/回滚验收（需要可用 dshmarket 实例）。
 - [ ] （可选）配置 npm 账号并发布 npm 包；当前不影响 GitHub Release/市场更新路线。
 
 ---
 
-**快速联系点/权威资料**：仓库 `README.md`、`CHANGELOG.md`、`docs/RUN_CONSOLE.md`、`docs/HOT_UPDATE.md`、`docs/AI_AUTHORING.md`、`docs/SUBAGENT_DESIGN.zh.md`；运行时真实版本以 GitHub Releases、上游 catalog raw 文件、DSH 当前 profile 与日志为准，本文是 2026-12-25 15:21 Asia/Shanghai 的快照。
+**快速联系点/权威资料**：仓库 `README.md`、`CHANGELOG.md`、`docs/RUN_CONSOLE.md`、`docs/HOT_UPDATE.md`、`docs/AI_AUTHORING.md`、`docs/SUBAGENT_DESIGN.zh.md`；运行时真实版本以 GitHub Releases、上游 catalog raw 文件、DSH 当前 profile 与日志为准，本文是 2026-12-25 16:09 Asia/Shanghai 的快照。
