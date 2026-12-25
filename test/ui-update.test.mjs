@@ -314,7 +314,7 @@ test('UI bridge: state -> validate/save via configEditor -> persisted config rea
     },
   }
   // Exercise the real 0.3.0 → 0.4.0 upgrade handshake even though this checkout is 0.4.0.
-  assert.equal(PLUGIN_VERSION, '0.5.0')
+  assert.equal(PLUGIN_VERSION, '0.5.1')
   const bridge = createUiBridge({ ctx, config: {}, fetchImpl, currentVersion: '0.3.0' })
   const initial = await bridge.getState()
   assert.equal(initial.ok, true)

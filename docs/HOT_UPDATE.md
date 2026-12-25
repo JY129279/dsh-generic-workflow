@@ -1,8 +1,8 @@
-# 0.4.0 热更新与数据保护
+# 热更新与数据保护（0.4.0 引入，0.5.1 适用）
 
-本文说明 Generic Workflow 如何通过插件市场/DSH 原生路径热更新，以及为什么工作流配方和已生成产品不会被更新动作删改。更新协议由 0.4.0 引入，0.5.0 保留并继续发布同一浮动资产路线。
+本文说明 Generic Workflow 如何通过插件市场/DSH 原生路径热更新，以及为什么工作流配方和已生成产品不会被更新动作删改。更新协议由 0.4.0 引入，0.5.0/0.5.1 保留并继续发布同一浮动资产路线。
 
-> **最新公开状态（2026-12-25 15:26 Asia/Shanghai）**：GitHub 最新正式版为 [`v0.5.0`](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.5.0)，两个 tgz 与校验文件已发布；上游目录 PR [#26353](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26353) 已合并，raw `data/plugins/JY129279__dsh-generic-workflow.yml` 的 `tarball` 为 `https://github.com/JY129279/dsh-generic-workflow/releases/latest/download/dsh-generic-workflow.tgz`。npm registry 仍未发布；真实线上 dshmarket Apply/回滚仍未在本机实测。下方 0.4.0 的历史验收文字保留作记录，最新交接见仓库根目录 `MAINTENANCE_HANDOFF.md`。
+> **最新公开状态（2026-12-25，Asia/Shanghai）**：GitHub 最新正式版为 [`v0.5.1`](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.5.1)，含修复后的源码、两个 tgz、校验和与 manifest。0.5.1 是补丁版：修复隔离子会话 `maxDepth` 并让启动失败/中断如实显示；包名、稳定资产名和数据边界不变。上游目录条目 `data/plugins/JY129279__dsh-generic-workflow.yml` 的 `tarball` 保持 `https://github.com/JY129279/dsh-generic-workflow/releases/latest/download/dsh-generic-workflow.tgz`；同步 0.5.1 中英介绍的 PR 为 [#26494](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26494)，是否已合并及线上文件内容以实际核验为准。npm registry 仍未发布；真实线上 dshmarket Apply/回滚仍未在本机实测。最新交接见仓库根目录 `MAINTENANCE_HANDOFF.md`。
 
 ## 两条互不替代的更新通道
 
@@ -48,7 +48,7 @@
 
 ## 为什么热更新不会丢失配方与产品
 
-数据边界在 0.4.0 中确立并在 0.5.0 保持如下（0.5.0 的新运行控制台另用 `ui-runs.json` 记录少量 runId，见 `docs/RUN_CONSOLE.md`）：
+数据边界在 0.4.0 中确立并在 0.5.0/0.5.1 保持如下（0.5.0 引入、0.5.1 修复稳定的运行控制台另用 `ui-runs.json` 记录少量 runId，见 `docs/RUN_CONSOLE.md`）：
 
 | 数据 | 位置 | 更新/回滚是否触碰 |
 |---|---|---|
@@ -59,14 +59,15 @@
 | 插件代码、client、manifest | `$DSH_HOME/profiles/<profile>/node_modules/dsh-generic-workflow`（或链接/官方桌面托管副本） | 这是唯一被 DSH/Market 替换的部分 |
 | 插件设置 | profile 的插件 config（由 configEditor 写入） | DSH/Market 正常保留/重载；不属于工作区 |
 
-0.4.0/0.5.0 **没有引入任何启动迁移、清理脚本或安装生命周期脚本**。它们不扫描删除旧运行目录，不重写配方 JSON，不移动已发布文件。0.1–0.3 的配方格式、运行 `schemaVersion:1` 状态、最终文件登记与发布记录读取逻辑保持兼容。
+0.4.0/0.5.0/0.5.1 **没有引入任何启动迁移、清理脚本或安装生命周期脚本**。它们不扫描删除旧运行目录，不重写配方 JSON，不移动已发布文件。0.1–0.3 的配方格式、运行 `schemaVersion:1` 状态、最终文件登记与发布记录读取逻辑保持兼容。
 
 自动测试 `test/chat-mode.test.mjs` 的 “hot update boundary” 用例：用真实引擎创建配方、完成运行并发布产品；记录整个工作区每个文件的 SHA-256；模拟旧插件实例卸载、新实例恢复开关并重新读取配方；核对所有既存配方/运行产物/发布副本逐字节不变，`outputs` 仍能预览发布副本，新版本还能用原配方再次运行并生成独立的新产品。
 
 ## 已实测 / 未实测
 
 - **0.4.0 历史 live 实测**：源码以 `link:E:\Work\dsh-generic-workflow` 挂载；通过 DSH 的 `plugin_manager set_plugin(enabled:true)` 重新组合后 Host 版本显示 `0.4.0`；Client HMR 注册的 `conversation.input.left` 槽 occupant `generic-workflow-run-completed` 活跃。用临时合法配方真实显示开关；“新会话”中实际点击开→关，`chat-mode.json` 相应写入/清空；开启状态下再次重新组合插件，界面和持久状态仍保持开启；删除临时配方后开关自动消失。该旧开关/系统提示注入在 0.5.0 入口已不再启用，被输入框上方的运行/取消控制台取代。
-- **0.5.0 live 观察**：在中文 DSH Desktop 实际看到 `conversation.input.dock` 的 `generic-workflow-run-dock` 渲染并读取到已完成配方；由于当时用户正在同一应用编辑其他会话，未在 live 对话点击运行或触发真实付费模型的隔离子任务。0.5.0 的成功/失败/取消/进度由 71 项自动测试（含 fake native activation）验证。
+- **0.5.0 live 观察**：在中文 DSH Desktop 实际看到 `conversation.input.dock` 的 `generic-workflow-run-dock` 渲染并读取到已完成配方；当时没有在同一应用点击运行。随后独立测试会话暴露了 `maxDepth:0` 的真实启动阻断，0.5.1 修复后完成下列 live 验收。
+- **0.5.1 live 验收**：独立测试会话中，真实模型隔离子会话完成 4/4 步、100%，完成 toast 与产品 `digest.md` 可见；主智能体回合运行期间再次运行，主回合与隔离子会话实际重叠并独立完成，主会话模型消息中没有工作流提示、子代理输出或产品正文。验证后测试会话、工作区与持久索引均已清理。取消按钮、输入校验、若干错误分支与真实线上 dshmarket Apply/回滚仍未逐项真机点击，继续由 72 项离线测试及源码核对覆盖。
 - **已用同形 fake HTTP 响应自动测试**：capability 发现、状态检查、只发送包名的 POST、轮询、热/重启/版本不一致/失败/取消/回滚超时/临时断连、回滚成功与拒绝、非受信端点拒绝、无凭据头。
 - **未能在真实 dshmarket 上执行线上 Apply**：当前 desktop profile 的市场未被安装；GitHub Release/浮动资产与上游目录条目已上线/合并，但 npm 包未发布，实际市场端到端仍需在安装了可用 dshmarket 的环境、对市场管理的旧安装验收；这里不把 fake 测试或本地 link 重载写成已在线市场更新。
 - 本机 GitHub API 经 PowerShell/内置 TLS 的证书链可能失败（0.3.0 实测为 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`）；页面会保留原有可操作错误，不降级为不安全下载。Node `npm` 可访问 npm registry 不代表能发布：`npm whoami` 为 `ENEEDAUTH`，没有发布凭据。

@@ -336,7 +336,7 @@ test('native subagent adapter: caller delivery, bounded leaf depth, structured-o
   assert.equal(spec.provider, 'spawn')
   assert.equal(spec.parent, parent)
   assert.equal(spec.delivery, 'caller')
-  assert.equal(spec.maxDepth, 0)
+  assert.equal(spec.maxDepth, 1, 'DSH counts the direct child at absolute depth 1; maxDepth 1 allows only this leaf level')
   assert.equal(spec.signal, controller.signal)
   assert.equal(spec.label, 'generic-workflow:wf:review')
   assert.deepEqual(spec.prompt, [{ type: 'text', text: 'Return a verdict.' }])

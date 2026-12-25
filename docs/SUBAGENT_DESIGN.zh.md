@@ -55,8 +55,8 @@
 
 真实路径使用安装的 `@deepseek-ai/dsh-subagent` / `@deepseek-ai/dsh-subagent-spawn-in-process`：
 
-- 服务为 `ctx.subagents`，provider 名 `spawn`；调用 `ctx.subagents.startActivation({ provider:'spawn', label, prompt:[{type:'text',text}], parent:exec.agent, signal, delivery:'caller', outputSchema, maxDepth:0 })`。
-- 子代理是**新会话、无主对话历史**（spawn），**caller delivery** 不向父会话发送完成 notice，因此不污染主上下文；`maxDepth:0` 禁止子代理继续递归委托。
+- 服务为 `ctx.subagents`，provider 名 `spawn`；调用 `ctx.subagents.startActivation({ provider:'spawn', label, prompt:[{type:'text',text}], parent:exec.agent, signal, delivery:'caller', outputSchema, maxDepth:1 })`。
+- 子代理是**新会话、无主对话历史**（spawn），**caller delivery** 不向父会话发送完成 notice，因此不污染主上下文；`maxDepth:1` 按 DSH 的绝对深度计数允许直接子会话（深度 1），禁止它继续委托到深度 2；旧值 0 会被原生提供方以 `DEPTH_EXCEEDED` 拒绝。
 - 只把 native `SubagentResult.structured` 交给引擎。引擎按 `outputSchema` 再做一次自己的运行时校验（含 `oneOf`/object/array/enum），转成紧凑 JSON，超过 `maxBytes` 则 `SUBAGENT_OUTPUT_TOO_LARGE`；绝不保存或回传 child transcript、reasoning、普通文本输出。结果只写入运行目录 `subagent-<id>.json`，后续本地步骤/主 agent 提示只能显式引用这份有界 JSON（`{{steps.<id>.text}}` 或 `.structured`）。
 - 子代理停止原因不是 `completed` -> `SUBAGENT_FAILED`；native 启动失败 -> `SUBAGENT_START_FAILED`；provider/服务缺失 -> `SUBAGENTS_UNAVAILABLE`；插件开关关闭 -> `SUBAGENTS_DISABLED`。错误均定位步骤，不伪装成功。
 - 结束时 best-effort `activation.dispose()`。不启用 fork，不继承父对话，不连接外部网络 provider，不做递归多代理。

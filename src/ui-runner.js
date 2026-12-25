@@ -162,6 +162,35 @@ function projectCancelled(run, error) {
   }
 }
 
+function projectFailed(run, error, finishedAt) {
+  const finishedMs = Date.parse(finishedAt)
+  const steps = run.steps.map((step) => {
+    if (step.status !== 'awaiting_agent' && step.status !== 'running') return step
+    const startedMs = Date.parse(step.startedAt ?? '')
+    const { elapsedMs: _elapsedMs, ...rest } = step
+    return {
+      ...rest,
+      status: 'failed',
+      finishedAt,
+      ...(Number.isFinite(startedMs) && Number.isFinite(finishedMs) ? { durationMs: Math.max(0, finishedMs - startedMs) } : {}),
+      error,
+    }
+  })
+  return {
+    ...run,
+    status: 'failed',
+    workerStatus: 'failed',
+    // The worker failed while the active step was still awaiting an agent.
+    // Reflect that real failure in the projected step instead of leaving the
+    // row displayed as "awaiting agent" with an ever-growing elapsed time.
+    percent: Math.min(99, Math.floor((run.completedSteps / Math.max(1, run.totalSteps)) * 100)),
+    failedSteps: steps.filter((step) => step.status === 'failed').length,
+    activeStepId: null,
+    steps,
+    error,
+  }
+}
+
 function writeRunRecords(file, sessions) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
@@ -220,12 +249,12 @@ export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultCha
       const record = Object.values(sessions).find((item) => item.runId === runId && item.cancelled === true)
       if (record) return projectCancelled(run)
       return run.status === 'awaiting_agent'
-        ? { ...run, status: 'failed', workerStatus: 'interrupted', error: { code: 'AGENT_WORKER_INTERRUPTED', message: 'the isolated agent worker is not running; run the workflow again to continue with a fresh run' } }
+        ? { ...projectFailed(run, { code: 'AGENT_WORKER_INTERRUPTED', message: 'the isolated agent worker is not running; run the workflow again to continue with a fresh run' }, now().toISOString()), workerStatus: 'interrupted' }
         : run
     }
     if (run.status === 'completed' || run.status === 'failed') return { ...run, workerStatus: 'done' }
     if (worker.status === 'running') return { ...run, workerStatus: 'running' }
-    if (worker.status === 'failed' && run.status === 'awaiting_agent') return { ...run, status: 'failed', workerStatus: 'failed', error: worker.error ?? { code: 'AGENT_WORKER_FAILED', message: 'the isolated agent worker failed' } }
+    if (worker.status === 'failed' && run.status === 'awaiting_agent') return projectFailed(run, worker.error ?? { code: 'AGENT_WORKER_FAILED', message: 'the isolated agent worker failed' }, worker.finishedAt ?? now().toISOString())
     return { ...run, workerStatus: worker.status }
   }
   const startWorker = (runId, agent, workspace) => {
@@ -266,6 +295,7 @@ export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultCha
           worker.error = { code: 'RUN_CANCELLED', message: 'cancelled by the user from the run console' }
         } else if (!disposed) {
           worker.status = 'failed'
+          worker.finishedAt = now().toISOString()
           worker.error = boundedError(error) ?? { code: 'AGENT_WORKER_FAILED', message: 'the isolated agent worker failed' }
         }
       }

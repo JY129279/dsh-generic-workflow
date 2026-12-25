@@ -1,6 +1,6 @@
-# 工作流运行控制台（0.5.0）
+# 工作流运行控制台（0.5.0 引入，0.5.1 修复稳定）
 
-0.5.0 把 0.4.0 输入框工具行里的小开关，升级为**输入框卡片上方的一条运行控制台**。运行操作使用明确的 **▶ 运行按钮**，旁边提供 **■ 取消按钮**；它不再只是给主对话加一段路由提示，而是可以真正选择、启动、取消已完成配方，实时显示步骤和进度，并在完成时直接向用户提示和展示产品。
+0.5.0 把 0.4.0 输入框工具行里的小开关，升级为**输入框卡片上方的一条运行控制台**。运行操作使用明确的 **▶ 运行按钮**，旁边提供 **■ 取消按钮**；它不再只是给主对话加一段路由提示，而是可以真正选择、启动、取消已完成配方，实时显示步骤和进度，并在完成时直接向用户提示和展示产品。**0.5.1** 修复了直接原生隔离子会话的深度参数（`maxDepth:1`，按绝对深度计数；深度 2 的递归仍被拒绝），并让 worker 启动失败或宿主重载中断时的活动步骤如实变为 `failed`、写入固定耗时，只按已完成步骤计进度。
 
 ## 界面与交互
 
@@ -44,7 +44,7 @@
 1. 浏览器调用插件自己的认证同源路由 `POST /api/generic-workflow/ui/run/start`，只带 `sessionId`、所选 `workflow` 与已校验类型的 `inputs`。
 2. Host `createRunConsole` 解析当前 live 会话的工作目录，确认配方仍在本次“已完成”目录中，**直接调用与工具相同的 durable engine `startRun`**。本地步骤（collect/command/render/write 等）立即真实执行；`ask` 没有交互审批回调仍然 fail-closed，`deny` 仍然拒绝，绝不放宽策略。
 3. `startRun` 暂停在唯一的 `agent` 步骤时，Host 启动一个**独立的 DSH 原生隔离子智能体**：
-   - `ctx.subagents.startActivation({provider:'spawn', parent:当前会话 agent, delivery:'caller', maxDepth:0, outputSchema:{result:string}, prompt:隔离提示+该步骤的真实受限提示})`；
+   - `ctx.subagents.startActivation({provider:'spawn', parent:当前会话 agent, delivery:'caller', maxDepth:1, outputSchema:{result:string}, prompt:隔离提示+该步骤的真实受限提示})`；
    - 新子会话、不继承主对话历史；只处理这一工作流步骤；不能递归委托；没有主对话完成通知；
    - 子智能体只返回结构化 `{result: string}`；Host 再校验非空与 `MAX_RESULT_BYTES`，然后调用同一个 `submitRun({workspace,runId,result})`，后续本地步骤与发布继续执行。
 4. UI 的 650ms 轮询读取同一 run 的真实状态；完成事件来自 durable state，不依赖模型在对话里自报。
@@ -102,7 +102,9 @@
 - `$DSH_HOME/generic-workflow/ui-runs.json` 只保存 `{version,plugin,sessions:{sessionId:{runId,workflow,startedAt}}}`，不保存输入、secret、提示或产品内容。热更新后新实例读回 runId 并继续投影完成状态；运行中的隔离子 worker 若因 Host 重载被中止，run 明确标为 `AGENT_WORKER_INTERRUPTED`，不静默伪造成功。
 - 0.4.0 的 `chat-mode.json`/旧 chat 路由不再由入口启用，也不会自动注入旧提示。
 
-## 边界与尚未做真机点击的部分
+## 边界与真机验收记录
 
-- 自动测试 71 项覆盖：真实 `startRun` + fake 原生 subagent activation 的结构化结果提交与最终产品、等待/完成进度、隔离 prompt、无主对话 followup、失败/审批 fail-closed、取消只 abort 隔离子任务并投影 `cancelled`/持久化/允许新 run、热更新状态读取、类型转换、路由校验和 UI 按钮/取消/隐藏/进度/通知标记。
-- 本轮在 live DSH Desktop 上实际观察到新 dock 以单行显示在输入框上方（包括另一个正在使用的会话），Client HMR 注册活跃；由于用户当时正在同一桌面应用中编辑其他会话草稿，未在 live 主对话上点击运行或注入消息，也未执行真实付费模型的隔离子智能体调用。原生 `ctx.subagents.startActivation` 的父会话/结构化结果契约按安装版 DSH `0.3.0-rc.2` 源码核对（`dsh-subagent/src/index.ts`、`activation.ts`、`child-agent.ts`）；真实 provider 计费/输出质量仍建议在独立测试会话验收。
+- 自动测试覆盖真实 `startRun` + fake native activation 的完成/取消/失败投影，并模拟安装版 `DEPTH_EXCEEDED` 约束；0.5.1 共 72 项通过。fake 用于分支回归，真实 DSH Host 集成由下方 live 验收单独证明。
+- 2026-12-25 在 DSH Desktop 0.3.0-rc.2 的独立测试会话中完成真机验收。首次运行暴露了 `maxDepth:0` 与 DSH 绝对深度语义不符，真实子会话启动被 `DEPTH_EXCEEDED` 拒绝；修为 `maxDepth:1` 后，真实模型子会话成功完成 4/4 步、100%，控制台展示绿色完成 toast 与登记产品 `digest.md`，另观察到原生悬停 `title`、输入字段和失败红色错误。
+- 并发隔离验收：主智能体回合运行期间再次点击运行，主回合 07:54:32.992Z–07:55:00.217Z 与隔离子会话 07:54:46.220Z–07:54:55.696Z 重叠；子会话独立完成并登记产品，主会话仅保留自己的提示、计时工具调用与回复，没有工作流提示、子代理输出或产品正文进入模型消息。DSH 自身会把子会话登记为 `subagent/catalog` 事件。
+- 取消按钮、输入前端校验、内部工具调用失败和真实线上 dshmarket Apply/回滚仍主要由自动测试/源码核对覆盖；上述真实模型点击验收不等同于对每个分支都做了真机操作。

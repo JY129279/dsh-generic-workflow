@@ -47,8 +47,11 @@ export async function runNativeSubagent(ctx, parent, request) {
       signal: request.signal,
       delivery: 'caller',
       outputSchema: request.outputSchema,
-      // A workflow child is a leaf: it cannot recursively delegate further.
-      maxDepth: 0,
+      // DSH counts this direct child as depth 1 and compares its absolute depth
+      // with maxDepth. Allow only that first level; the child cannot delegate
+      // to depth 2. Passing 0 here makes the installed native provider reject
+      // every workflow child with DEPTH_EXCEEDED before it can run.
+      maxDepth: 1,
     })
   } catch (error) {
     throw new FlowError('SUBAGENT_START_FAILED', `native subagent provider "${NATIVE_SUBAGENT_PROVIDER}" could not start (${errorCode(error)}): ${safeMessage(error)}`)

@@ -1,6 +1,6 @@
 # Generic Workflow 维护与更新交接手册
 
-> 交接快照时间：**2026-12-25 15:26（Asia/Shanghai）**。适用发布：**v0.5.0**。
+> 交接快照时间：**2026-12-25 16:06（Asia/Shanghai）**。适用发布：**v0.5.1**。
 > 本文面向后续维护者，记录当前真实状态、架构边界、发布/回滚/热更新流程、排查方法和已知缺口。
 > 文件放在仓库根目录，不在 `package.json` 的 `files` 白名单内，不会改变已发布 npm 包/tgz 的内容。
 
@@ -9,19 +9,19 @@
 | 项目 | 当前值 |
 |---|---|
 | 仓库 | <https://github.com/JY129279/dsh-generic-workflow>（MIT） |
-| 分支 / 产品发布提交 | `main` 跟踪 `origin/main`；`v0.5.0` 标签与产品的发布提交为 `d228e5e58c088b22091b50c427eb70bcacbccad8`。本手册在标签之后的文档提交中；查当前 HEAD 用 `git log -1 --oneline` |
-| 当前版本 | `0.5.0`（`package.json`、`src/config.js` 一致） |
-| 标签 | `v0.5.0`（本地与远端均指向 `d228e5e…`；本地 annotated tag 与因网络重试经 API 创建的远端 tag 对象可能不同， peeled commit 相同） |
-| 最新 GitHub Release | <https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.5.0>，正式版，4 个资产 |
-| 已发布 tgz | `dsh-generic-workflow-0.5.0.tgz` 与浮动名 `dsh-generic-workflow.tgz`，各 **166,110 字节**，字节相同 |
-| 已发布 SHA-256 | `3ca27fb880fd7b12d4cc2149487bcd998a0b196df9cc7fc4aec43abdae42f1bd` |
-| 已发布 manifest | `sourceCommit=d228e5e58c088b22091b50c427eb70bcacbccad8`，`sourceDirty=false`，47 个文件 |
-| 插件市场目录 | PR [awesome-dsh-plugin#26353](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26353) **已合并**（merged） |
-| 上游目录条目 | `data/plugins/JY129279__dsh-generic-workflow.yml` 的 `tarball` 已指向浮动 Release 资产 |
+| 分支 / 产品发布提交 | `main` 跟踪 `origin/main`；`v0.5.1` 标签与产品的发布提交以 `git rev-parse v0.5.1^{commit}` 为准。本手册可能在标签之后继续更新；查当前 HEAD 用 `git log -1 --oneline` |
+| 当前版本 | `0.5.1`（`package.json`、`src/config.js` 一致） |
+| 标签 | `v0.5.1`（发布提交见 `release/release-manifest.json` 的 `sourceCommit`） |
+| 最新 GitHub Release | <https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.5.1>，正式版，4 个资产 |
+| 已发布 tgz | `dsh-generic-workflow-0.5.1.tgz` 与浮动名 `dsh-generic-workflow.tgz`，字节相同；大小与哈希以 `release/release-manifest.json` 为准 |
+| 已发布 SHA-256 | 见 `release/release-manifest.json` 的 `sha256` 与 `SHA256SUMS.txt`（打包后公开下载复核） |
+| 已发布 manifest | 发布时 `sourceDirty=false`，`sourceCommit` 为 v0.5.1 源码发布提交；文件数、大小与哈希由 `npm run release:pack` 写入 |
+| 插件市场目录 | 原条目 PR [#26353](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26353) 已合并；0.5.1 介绍更新 PR [#26494](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26494) 已提交，最终合并状态以 GitHub 为准 |
+| 上游目录条目 | `data/plugins/JY129279__dsh-generic-workflow.yml` 的 `tarball` 指向浮动 Release 资产；0.5.1 描述更新见 PR #26494 |
 | npm registry | **未发布**；`npm view dsh-generic-workflow version` 在快照时返回 `E404`；本机无 npm 登录凭据 |
 | 运行时依赖 | 无 `dependencies`，只用 Node 内置模块；Node `>=20`，`engines.dsh: ^0.3.0-rc.2` |
 | 已验证宿主 | DSH Desktop `0.3.0-rc.2`（Desktop `2.0.28-next`） |
-| 自动测试 | `npm test`：**71 项通过，0 失败，0 跳过** |
+| 自动测试 | `npm test`：**72 项通过，0 失败，0 跳过** |
 | 本机开发安装 | DSH profile `desktop` 的 `node_modules/dsh-generic-workflow` 是 junction → `E:\Work\dsh-generic-workflow`（`link:` 开发副本，不参与市场自动更新） |
 
 **没有常驻后台服务、数据库、cron、部署节点或需要值守的进程。** 插件运行在用户本机 DSH Host 内；维护重点是源码、GitHub Release、npm（可选）、市场目录和兼容性。
@@ -33,7 +33,7 @@ cd E:\Work\dsh-generic-workflow
 git status --short --branch
 git log --oneline --decorate -5
 npm run check       # 语法 / JSON / manifest
-npm test            # 71 项离线自动测试
+npm test            # 72 项离线自动测试
 npm run demo        # reading-digest 离线端到端
 npm run benchmark   # 工具负载字节基准，不调用模型
 ```
@@ -60,7 +60,7 @@ Generic Workflow 是领域无关、Host-only 的本地工作流运行器。配�
 | `src/workflow.js` | 配方/输入/命令策略/子代理/schema 严格校验 | 新字段必须有向后兼容默认值，并在 `docs` 更新契约 |
 | `src/tool.js` | 模型唯一工具定义与 9 个 action：`list/start/submit/status/retry/inspect/lint/help/outputs`；AI-first description/help | 工具名/参数语义兼容优先；新增 UI 运行路径不应增加主模型上下文负担 |
 | `src/ui-runner.js` | **0.5.0 运行控制台 Host**：认证 run 状态、开始真实 run、隔离原生子智能体执行 agent 步骤、进度投影、取消、按会话记录 runId | 禁止在此调用 `agent.followup/steer/inject`；隔离提示只发给 native child |
-| `src/native-subagent.js` | DSH 原生 `ctx.subagents.startActivation({provider:'spawn', delivery:'caller', maxDepth:0, outputSchema})` 薄适配，只返回 structured + 尽力 usage | 原生 API 升级时先核对安装版源码；父 Agent 必须与 registry 中精确相同 |
+| `src/native-subagent.js` | DSH 原生 `ctx.subagents.startActivation({provider:'spawn', delivery:'caller', maxDepth:1, outputSchema})` 薄适配，只返回 structured + 尽力 usage | 原生 API 升级时先核对安装版源码；父 Agent 必须与 registry 中精确相同 |
 | `src/chat-mode.js` | 只读已完成配方目录（含 inputs/steps 元数据）、旧 chat 控制器/提示历史实现 | 0.5.0 入口只复用目录；旧 `chat-mode.json` 不再注入提示；不要删除旧文件以免破坏历史测试/升级路径 |
 | `src/ui-server.js` | 认证同源 HTTP bridge：state/config/configEditor、updates、outputs、run start/status/cancel，旧 chat 兼容路由 | JSON 16 KiB 上限；只允许工作区/运行白名单；响应 `no-store/nosniff` |
 | `src/outputs.js` | 最终产物登记、模板命名、发布副本脱敏、error/version/replace | 修改发布逻辑必须保住旧默认 runDir 行为与路径包含检查 |
@@ -95,7 +95,7 @@ User 选配方/填输入
   → POST /api/generic-workflow/ui/run/start
   → createRunConsole.start()
       → engine startRun（本地步骤真实执行；ask/deny fail-closed）
-      → awaiting_agent: runNativeSubagent(parent=当前 live agent, delivery:'caller', maxDepth:0)
+      → awaiting_agent: runNativeSubagent(parent=当前 live agent, delivery:'caller', maxDepth:1)
            隔离 child：只接收隔离提示 + engine 的 agent-prompt.md，只返回 {result:string}
       → Host 校验 result 非空/<=MAX_RESULT_BYTES → submitRun → 后续本地步骤/发布
   → UI GET /run/status 每 650ms 投影 state.json：进度条/%/步骤
@@ -324,14 +324,15 @@ git diff --check
 
 已实测：
 
-- live DSH Desktop 0.3.0-rc.2 上 Host/Client HMR、设置页、旧 0.4 开关（历史）、0.5 新单行控制台真实渲染和配方读取。
-- 0.5 运行/取消/进度/通知/隔离执行由 71 项离线测试覆盖；native activation 用 fake provider，验证 structured result→submit→产品、取消 abort signal、无主对话 followup。
-- v0.5.0 发布资产公开下载哈希、tag manifest、匿名 release API；上游目录 PR 已合并并核对 raw YAML。
+- live DSH Desktop 0.3.0-rc.2 上 Host/Client HMR、设置页、旧 0.4 开关（历史）、单行控制台真实渲染、配方读取、原生悬停提示与输入字段。
+- 0.5.1 独立测试会话、独立临时工作区：真实模型隔离子会话完成 reading-digest 4/4 步、100%，完成 toast 与登记产品 `digest.md` 可见；主智能体正在执行回合时工作流独立并发完成，主会话模型记录中仅有自己的提示、计时工具调用与回复，没有工作流提示、子代理输出或产品正文（DSH 自身有 `subagent/catalog` 登记）。测试会话、子会话记录、工作区与持久索引均已清理。
+- 0.5.1 的取消/前端输入校验/若干失败分支/热更新边界由 72 项离线测试覆盖；native activation 的 fake provider 现在模拟安装版 `DEPTH_EXCEEDED`，并覆盖启动失败后的真实失败投影、稳定耗时、重载中断和无伪造产品。
+- v0.5.0 的发布资产哈希、tag manifest、匿名 release API 与已合并上游目录均已核对；v0.5.1 的 GitHub Release、公开资产与市场介绍更新按本次发布记录核验。
 
 仍需独立验收（不要写成已实测）：
 
-- **真实付费模型的隔离子智能体端到端点击**：当前 live DSH 桌面当时正被用户用于其他会话，维护者没有点运行或改用户草稿，以免打断/污染上下文。建议在独立测试 DSH profile/会话准备无敏感内容的小配方（如 agent-only “回复固定字符串”）点击 ▶ 运行，观察“智能体待命→完成→toast/产品”，核对主会话没有新增 user/subagent 通知消息、主模型 usage 不增加（或仅 DSH 自身记录差异），再测取消。
-- **真实线上 dshmarket Apply**：本机 profile 的 dshmarket `installed:false`，未在真实市场界面完成更新/回滚操作；仅按 dshmarket 1.88.11 公开 API 文档/源码核对并用 fake HTTP 响应覆盖全部分支。目录现已合并，仍需在市场管理的旧安装上验收。
+- **真实模型验收的剩余分支与费用**：0.5.1 已真机点击完成正常路径与主智能体运行中并发路径；取消按钮、前端非法输入、模型提供方路由失败、宿主重载中断和真实计费数字没有逐项在该 live 会话手工复现，分别由离线测试/源码核对；不把一次成功验收写成全分支真机证明。
+- **真实线上 dshmarket Apply**：本机 profile 的 dshmarket `installed:false`，未在真实市场界面完成更新/回滚操作；仅按 dshmarket 1.88.11 公开 API 文档/源码核对并用 fake HTTP 响应覆盖全部分支。仍需在市场管理的旧安装上验收；本机 `link:` 重载不是线上市场更新。
 - 不同 DSH 0.3.x 小版本、主题、屏幕宽度、英文界面的像素级渲染/完整无障碍；原生 API 是随宿主版本变化的边界。
 
 ## 8. 安全与权限模型（维护者必读）

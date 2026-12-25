@@ -8,7 +8,7 @@ import {
 import { inspectRun } from '../src/engine.js'
 import { makeWorkspace, readText, waitFor, writeWorkflow } from './helpers.mjs'
 
-function fakeHost(workspace) {
+function fakeHost(workspace, { startError = null } = {}) {
   const agents = new Map()
   const activations = []
   const resolvers = []
@@ -16,6 +16,12 @@ function fakeHost(workspace) {
     getProvider(name) { return name === 'spawn' ? { name } : undefined },
     async startActivation(request) {
       activations.push(request)
+      // Match the installed DSH provider contract: the direct child has
+      // absolute depth 1, so maxDepth must allow level 1 (depth 2 stays denied).
+      if (request.maxDepth !== undefined && request.maxDepth < 1) {
+        throw Object.assign(new Error(`subagent depth 1 exceeds maxDepth ${request.maxDepth}`), { code: 'DEPTH_EXCEEDED' })
+      }
+      if (startError) throw startError
       let resolveResult
       let rejectResult
       const result = new Promise((resolve, reject) => { resolveResult = resolve; rejectResult = reject })
@@ -176,7 +182,7 @@ test('run console starts a real recipe locally, hands only the paused step to an
   const activation = host.activations[0]
   assert.equal(activation.provider, 'spawn')
   assert.equal(activation.delivery, 'caller')
-  assert.equal(activation.maxDepth, 0)
+  assert.equal(activation.maxDepth, 1, 'a direct child is depth 1; one level is allowed and deeper delegation remains capped')
   assert.equal(activation.parent, agent)
   assert.equal(activation.outputSchema, DETACHED_AGENT_OUTPUT_SCHEMA)
   assert.ok(activation.signal)
@@ -346,4 +352,46 @@ test('cancel aborts only the isolated worker, projects a real cancelled state an
   await assert.rejects(() => console.cancel({ sessionId: 'session-cancel', runId: 'not-this-run' }), { code: 'RUN_NOT_TRACKED' })
   await assert.rejects(() => console.cancel({ sessionId: 'missing' }), { code: 'SESSION_NOT_ACTIVE' })
   console.dispose()
+})
+
+test('native activation failure projects the active step as failed with a stable duration and actionable error, never fake progress', async (t) => {
+  const workspace = await makeWorkspace(t, 'runner-native-fail-')
+  const stateDir = await makeWorkspace(t, 'runner-native-fail-state-')
+  await readyWorkflow(workspace)
+  const host = fakeHost(workspace, { startError: Object.assign(new Error('provider route unavailable'), { code: 'NO_ROUTE' }) })
+  const agent = host.add(host.agent('session-native-fail', workspace))
+  const console = createRunConsole({ ctx: host.ctx, pluginConfig: {}, stateDir })
+  const started = await console.start({ sessionId: 'session-native-fail', workflow: 'progress', inputs: { title: 'Failure projection' } })
+  assert.equal(started.run.status, 'awaiting_agent')
+  await waitFor(async () => (await console.getStatus({ sessionId: 'session-native-fail' })).run.status === 'failed')
+  const failed = (await console.getStatus({ sessionId: 'session-native-fail', runId: started.run.runId })).run
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.workerStatus, 'failed')
+  assert.equal(failed.error.code, 'SUBAGENT_START_FAILED')
+  assert.match(failed.error.message, /spawn.*NO_ROUTE.*provider route unavailable/)
+  assert.equal(failed.percent, 33, 'only genuinely completed steps count after the worker fails')
+  assert.equal(failed.completedSteps, 1)
+  assert.equal(failed.failedSteps, 1)
+  assert.equal(failed.activeStepId, null)
+  assert.deepEqual(failed.steps.map(step => [step.id, step.status]), [['collect', 'completed'], ['think', 'failed'], ['save', 'pending']])
+  assert.equal(failed.steps[1].error.code, 'SUBAGENT_START_FAILED')
+  assert.match(failed.steps[1].error.message, /provider route unavailable/)
+  assert.ok(Number.isFinite(failed.steps[1].durationMs) && failed.steps[1].durationMs >= 0)
+  assert.ok(!('elapsedMs' in failed.steps[1]), 'a terminal failure must not keep counting elapsed time')
+  const again = (await console.getStatus({ sessionId: 'session-native-fail' })).run
+  assert.equal(again.steps[1].durationMs, failed.steps[1].durationMs, 'projected duration is stable after failure')
+  assert.ok(!failed.outputs.finalFiles.includes('result.md'))
+  assert.equal(agent.followups.length, 0)
+  const durable = await inspectRun(workspace, started.run.runId)
+  assert.equal(durable.status, 'awaiting_agent', 'the engine state is not rewritten by a presentation-only worker failure')
+  console.dispose()
+  const reloaded = createRunConsole({ ctx: host.ctx, pluginConfig: {}, stateDir })
+  const interrupted = (await reloaded.getState('session-native-fail')).run
+  assert.equal(interrupted.status, 'failed')
+  assert.equal(interrupted.workerStatus, 'interrupted')
+  assert.equal(interrupted.error.code, 'AGENT_WORKER_INTERRUPTED')
+  assert.equal(interrupted.steps[1].status, 'failed')
+  assert.equal(interrupted.steps[1].error.code, 'AGENT_WORKER_INTERRUPTED')
+  assert.equal(interrupted.failedSteps, 1)
+  reloaded.dispose()
 })

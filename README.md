@@ -2,7 +2,7 @@
 
 一个**领域无关、Host-only、零运行时 npm 依赖**的 DeepSeek Harness（DSH）本地工作流运行器。重复、确定性的工作留在工作区执行：收集资料、运行脚本、提取事实、渲染模板、保存文件；默认只有唯一的 `agent` 步骤需要模型判断或创作。
 
-> 当前本地源码版本 **0.5.0**。核心仍是领域无关、零运行时 npm 依赖、默认恰好一个主 agent 步骤的本地运行器，旧配方、0.3.0 产物与 0.4.0 热更新路径保留。**新增输入框上方的单行工作流运行控制台**：仅当当前工作区有结构完整的已完成配方时出现；可选择配方、悬停查看输入与步骤、按 **▶ 运行按钮**立即真实执行，旁边的 **■ 取消按钮**只中止工作流自己的隔离子任务；实时显示进度条、百分比和各步骤状态。工作流的 `agent` 步骤由独立 DSH 原生子智能体隔离执行：**不向主智能体发消息、不打断正在运行的回合、不改主对话系统提示、不继承父 transcript，也不把完成通知写入模型上下文**。完成时由 Host durable state 驱动 UI toast 与 DSH 通知直接提示用户并展示最终产品；重复运行为新 run，不覆盖旧产品。完整说明见 [`docs/RUN_CONSOLE.md`](docs/RUN_CONSOLE.md)。DSH 原生 registry 与 `dshmarket UPDATE-API-V1` 更新/回滚继续可用，工作区配方/运行产物/已发布产品不属于插件包，更新不删改它们（[`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)）。
+> 当前最新正式版 **0.5.1**。核心是领域无关、Host-only、零运行时 npm 依赖、默认恰好一个主 agent 步骤的本地工作流运行器，旧配方、0.3.0 产物与 0.4.0 热更新路径保留。**输入框上方的单行工作流运行控制台**仅当当前工作区有结构完整的已完成配方时出现：可选择配方、悬停查看输入与步骤、按 **▶ 运行**真实执行，旁边的 **■ 取消**只中止工作流自己的隔离子任务，实时显示进度条、百分比和各步骤状态。工作流的 `agent` 步骤由独立 DSH 原生子智能体执行：**不向主智能体发消息、不打断正在运行的回合、不改主对话系统提示、不继承父 transcript，也不把完成通知写入模型上下文**；完成时由 Host durable state 驱动 UI toast 与 DSH 通知直接提示用户并展示最终产品，重复运行为新 run，不覆盖旧产品。**0.5.1 修复原生隔离子会话深度，并让启动失败与中断如实显示；已用真实模型完成端到端及与主智能体并发隔离验收。** 完整说明见 [`docs/RUN_CONSOLE.md`](docs/RUN_CONSOLE.md)；DSH 原生 registry 与 `dshmarket UPDATE-API-V1` 更新/回滚继续保留，工作区配方、运行产物和已发布产品随更新保留（[`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)）。
 
 ![Generic Workflow 示意图：厚重的本地资料经确定性漏斗变成一张小提示卡，只为模型判断暂停，随后生成并保存结果](docs/preview.svg)
 
@@ -22,15 +22,15 @@
 
 AI 的推荐工作流、最少提问模板和配方约定见 [`docs/AI_AUTHORING.md`](docs/AI_AUTHORING.md)。工具 description 与 `help` 都按“AI 是第一读者”编写；人只需确认方案、提供文件、必要时审批命令。
 
-## 输入框上方的工作流运行控制台（0.5.0）
+## 输入框上方的工作流运行控制台（0.5.0 引入，0.5.1 修复稳定）
 
 - **位置与排版**：注册到 `conversation.input.dock`（输入框卡片上方），一条紧凑单行：`● 工作流 [选择配方 ▾]  N 个已完成 · 悬停查看输入与步骤  [▶ 运行] [■ 取消] ▾`。沿用 DSH composer/dock/CSS 主题变量，不再挤进工具行。
 - **条件显示**：当前 live 会话工作区没有结构完整的已完成配方时组件返回 `null`；坏 JSON、缺模板或半成品被排除。选择框可切换多个配方；悬停/聚焦详情按钮/运行中会展开输入表单与步骤列表，已填输入按配方保留，可选项留空用默认值，secret 字段不回显。
-- **按按钮直接运行/取消**：`▶ 运行` 是普通 `<button>`（不再是开关/滑块），点击后 Host 直接调用真实 durable engine `startRun` 执行本地步骤；遇到 `agent` 步骤时启动独立原生隔离子智能体完成受限提示，Host 校验非空且不超过 `MAX_RESULT_BYTES` 的结构化 `result` 后调用 `submitRun` 继续本地收尾/发布。整个过程不向主智能体追加消息或命令。`■ 取消` 始终在旁，启动中/运行中可用：只 abort 当前启动或隔离子智能体，run 投影为 `cancelled`、活动步骤 `⊘ 已取消`、停止计入活动进度；不触碰主 agent/主对话，可重新运行新 run，取消标记跨 Host 重载保留。
-- **进度与步骤**：运行行实时显示进度条与 `##%`、`completed/total 步`、当前阶段/活动步骤；详情逐项显示 `等待 / 进行中·智能体待命 / 已完成 / 失败` 与错误码。进度来自 engine `state.json`：已完成步骤计 1，活动步骤计 0.5，向下取整，非 completed 最高 99%，仅 completed 为 100%。轮询 650ms，不编造进度。
+- **按按钮直接运行/取消**：`▶ 运行` 是普通 `<button>`（不再是开关/滑块），点击后 Host 直接调用真实 durable engine `startRun` 执行本地步骤；遇到 `agent` 步骤时启动独立原生隔离子智能体完成受限提示，Host 校验非空且不超过 `MAX_RESULT_BYTES` 的结构化 `result` 后调用 `submitRun` 继续本地收尾/发布。0.5.1 按 DSH 的绝对深度语义传 `maxDepth:1`，允许直接隔离子会话执行，同时继续禁止它向深度 2 递归委托。整个过程不向主智能体追加消息或命令。`■ 取消` 始终在旁，启动中/运行中可用：只 abort 当前启动或隔离子智能体，run 投影为 `cancelled`、活动步骤 `⊘ 已取消`、停止计入活动进度；不触碰主 agent/主对话，可重新运行新 run，取消标记跨 Host 重载保留。
+- **进度与步骤**：运行行实时显示进度条与 `##%`、`completed/total 步`、当前阶段/活动步骤；详情逐项显示 `等待 / 进行中·智能体待命 / 已完成 / 失败` 与错误码。进度来自 engine `state.json`：已完成步骤计 1，活动步骤计 0.5，向下取整，非 completed 最高 99%，仅 completed 为 100%。轮询 650ms，不编造进度。**若隔离子 worker 启动失败或 Host 重载将其中断，投影把活动步骤标为 `failed` 并写入真实错误码、消息和固定耗时，只按已完成步骤计百分比，不再显示“待命”或持续计时；不伪造引擎终态。**
 - **完成提示与产品**：Host 观察到同一 runId 进入 `completed` 后，控制台自动展开产品区并显示 toast + DSH composer 通知（`inputActions.notify`），列出登记的最终文件/发布目录；失败提示真实失败步骤与错误码。轮询状态保存在 `$DSH_HOME/generic-workflow/ui-runs.json`，只存 runId/workflow/启动时间，不含输入或 secret。
 - **鼠标悬停使用提示**：选择器、运行/取消按钮、详情箭头、进度、每个输入字段与步骤行、产品区以及设置页主要操作都有 `title` 悬停说明和 `aria-label`。输入说明不再单行省略，悬停完整显示名称/类型/必填或可选/默认值/配方描述/使用提示；secret 不显示默认值，提示只用于本次运行且不会回显。运行中可悬停取消按钮确认只取消工作流隔离任务、不影响主智能体。
-- **不影响主智能体工作、不污染上下文**：工作流不在主对话里注入 system prompt/user message/followup；主智能体忙碌时，独立隔离子任务可并发运行，不抢占、不取消、不覆盖草稿。完成通知是 UI 层提示，不同步给主模型。生成给隔离子智能体的外层提示词与边界全文见 [`docs/RUN_CONSOLE.md`](docs/RUN_CONSOLE.md)。0.4.0 的旧开关/旧提示文档仅作历史实现参考，入口已不再启用。
+- **不影响主智能体工作、不污染上下文**：工作流不在主对话里注入 system prompt/user message/followup；主智能体忙碌时，独立隔离子任务可并发运行，不抢占、不取消、不覆盖草稿。完成通知是 UI 层提示，不同步给主模型。0.5.1 真机验收中，主智能体回合与隔离子会话实际重叠运行，子会话独立完成并产出 `digest.md`；主会话模型消息中没有工作流提示、子代理输出或产品正文（DSH 自身仍会写入 `subagent/catalog` 登记事件）。生成给隔离子智能体的外层提示词与边界全文见 [`docs/RUN_CONSOLE.md`](docs/RUN_CONSOLE.md)。0.4.0 的旧开关/旧提示文档仅作历史实现参考，入口已不再启用。
 
 ## 安装与运行
 
@@ -38,13 +38,13 @@ AI 的推荐工作流、最少提问模板和配方约定见 [`docs/AI_AUTHORING
 
 - **DSH 插件管理**：在插件页选择本地目录，或让 `plugin_manager` 的 `install_bundle` 指向本仓库目录。
 - **GitHub 源码**：`dsh plugin --profile <你的profile> add github:JY129279/dsh-generic-workflow`。
-- **预构建包与更新包**：GitHub 已发布 [v0.5.0](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.5.0)，提供带运行/取消按钮与悬停使用提示的运行控制台、隔离执行。安装或升级到该 Release：
+- **预构建包与更新包**：GitHub 已发布 [v0.5.1](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.5.1)，提供带运行/取消按钮与悬停使用提示的运行控制台、经真实模型验收的隔离执行，以及修复后的失败反馈。安装或升级到该 Release：
 
   ```sh
-  dsh plugin --profile <你的profile> add https://github.com/JY129279/dsh-generic-workflow/releases/download/v0.5.0/dsh-generic-workflow-0.5.0.tgz
+  dsh plugin --profile <你的profile> add https://github.com/JY129279/dsh-generic-workflow/releases/download/v0.5.1/dsh-generic-workflow-0.5.1.tgz
   ```
 
-  已发布资产为 `dsh-generic-workflow-0.5.0.tgz`、同字节浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`。**npm registry 包 `dsh-generic-workflow` 未发布**；市场上游目录 PR [#26353](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26353) 已合并为浮动资产条目，旧客户端缓存可能仍需刷新（[`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)）。本地产物 `release/` 被忽略，不进插件包。
+  已发布资产为 `dsh-generic-workflow-0.5.1.tgz`、同字节浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`。**npm registry 包 `dsh-generic-workflow` 未发布**；市场目录继续使用 `releases/latest/download/dsh-generic-workflow.tgz` 浮动资产，新版介绍更新见 [awesome-dsh-plugin#26494](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26494)，旧客户端缓存可能仍需刷新或重启（[`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)）。本地产物 `release/` 被忽略，不进插件包。
 
 安装后只注册一个模型工具 `generic_workflow`，并在 DSH 插件详情页的 **Plugins → 已安装 → Generic Workflow** 内提供真实设置/管理页，在对话输入框上方提供上述条件显示的单行运行控制台。`sessionProjections` 是**可选** usage 来源，不是加载硬依赖。
 
@@ -219,7 +219,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 - 插件设置默认 `subagents.enabled=false`；旧配方仍恰好一个 `agent` 步骤，不受影响。含 `subagent` 的配方还必须显式声明顶层 `"subagents":{"maxCount":1..4,"maxConcurrency":1..2}`，否则校验失败。主 `agent` 仍恰好一个。
 - 插件设置与配方**共同限制**：`effectiveMaxCount=min(recipe, plugin)`，并发同理。MVP **串行执行**，实际同时最多一个子任务；`maxCount` 计算真实启动次数，失败/超时/无效输出的尝试和 retry 也消耗额度，达到上限明确 `SUBAGENT_LIMIT_REACHED`。插件默认 `maxCount=2` 给单个子任务留一次 retry 余量。
 - `subagent` 步骤支持 `task` 模板、`context` 文件、`outputSchema`（必填 object-rooted JSON Schema）以及 `maxBytes`（默认 1024，256..8192）、`timeoutMs`（默认 120000）。Schema 仅接受安装的 DSH 0.3 `assertObjectJsonSchema` 真正支持的 `type/oneOf/properties/required/additionalProperties/items/enum/const` + annotations；镜像里设计稿的 `maxLength` 不被 DSH 支持，会报错而不是假称生效。
-- DSH Host 工具调用通过真实 `ctx.subagents.startActivation({provider:'spawn', parent:exec.agent, prompt:[…], signal, delivery:'caller', outputSchema, maxDepth:0})` 启动新会话、无主对话历史、无父完成通知的子代理。只读取 `result.structured`，引擎再按 schema 校验并序列化，超过 `maxBytes` 失败；child transcript/普通文本/reasoning 永不回传或落盘到主结果。结果保存为 `subagent-<id>.json`，后续模板可用 `{{steps.<id>.text}}` 或 `{{steps.<id>.structured}}`。
+- DSH Host 工具调用通过真实 `ctx.subagents.startActivation({provider:'spawn', parent:exec.agent, prompt:[…], signal, delivery:'caller', outputSchema, maxDepth:1})` 启动新会话、无主对话历史、无父完成通知的子代理。只读取 `result.structured`，引擎再按 schema 校验并序列化，超过 `maxBytes` 失败；child transcript/普通文本/reasoning 永不回传或落盘到主结果。结果保存为 `subagent-<id>.json`，后续模板可用 `{{steps.<id>.text}}` 或 `{{steps.<id>.structured}}`。
 - 失败、超时、无效 schema、超过上限分别有可操作错误码；`retry` 只重跑失败步骤并在额度允许时再次调用。native `spawn` provider、服务或回调缺失时明确 `SUBAGENTS_UNAVAILABLE`，独立 CLI 不做假 native 调用。纯引擎接受注入的 `runSubagent(request)`，自动测试覆盖完整成功/失败/超时/额度链。
 - subagent usage 尽量读取子会话自己的 `tokenUsage`，存到 `step.subagentUsage` 和 `state.usage.subagents`；读不到就 `reported:false / unavailable`，绝不用父会话 usage 冒充。
 
@@ -345,7 +345,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 ## 验证与开发
 
-`npm test` 使用 `node:test`，不访问网络、无需安装依赖。当前 0.5.0 套件保留 0.4.0 的 66 项并新增 5 项运行控制台/取消测试，共 **71 项**：真实 `startRun` + fake 原生 activation 的隔离子任务结构化提交与最终产品、步骤/进度投影、隔离提示词、不向主对话 followup、失败与 `ask` fail-closed、取消只 abort 隔离 worker 并持久化 cancelled/允许新 run、类型化输入、路由校验、UI 按钮/取消/隐藏/进度/通知标记；原有热更新、市场 API、有界 subagent、config、最终产物测试全部保留。详细实测输出见交付总结与 `CHANGELOG.md` 0.5.0。
+`npm test` 使用 `node:test`，不访问网络、无需安装依赖。当前 **0.5.1 共 72 项通过**：在 0.5.0 的 71 项基础上新增原生 activation 启动失败的真实失败投影、稳定耗时、重载中断与无伪造产品断言，并把测试 fake 升级为按安装版语义拒绝 `maxDepth < 1`；原有真实 `startRun` + fake native activation 的结构化提交与最终产品、步骤/进度投影、隔离提示词、不向主对话 followup、失败与 `ask` fail-closed、取消只 abort 隔离 worker 并持久化 cancelled/允许新 run、类型化输入、路由校验、UI 按钮/取消/隐藏/进度/通知标记，以及热更新、市场 API、有界 subagent、config、最终产物测试全部保留。`npm run check` 通过。真机验收与离线测试的边界分别见 `CHANGELOG.md` 0.5.1 与 [`docs/RUN_CONSOLE.md`](docs/RUN_CONSOLE.md)。
 
 核心文件：
 
@@ -359,7 +359,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 | `src/tool.js` | 原始 `ToolDefinition`、AI-first description、9 actions（新增只读 outputs）、help 文本、可选 DSH usage 读取、native subagent 回调注入与有界错误结果；不导入 DSH 内部包。 |
 | `src/engine.js` | 状态机、策略/审批调用、collect/command/render/write/agent/subagent 执行、完成产物登记/发布/仅发布重试、受控预览、usage 快照/分账、锁、落盘、恢复、lint、inspect、outputs。 |
 | `src/outputs.js` | 输出设置严格校验、命名模板（UTC tokens）、防越界/符号链接发布、三种重名策略、发布副本脱敏、失败清理。 |
-| `src/native-subagent.js` | DSH `ctx.subagents.startActivation(spawn, caller, outputSchema, maxDepth:0)` 薄适配器，仅回传 structured + best-effort child usage。 |
+| `src/native-subagent.js` | DSH `ctx.subagents.startActivation(spawn, caller, outputSchema, maxDepth:1)` 薄适配器，仅回传 structured + best-effort child usage；`maxDepth:1` 允许直接子会话并拒绝深度 2 的递归。 |
 | `src/policy.js` | 简单规则求值、内置危险规则、精确调用指纹、会话审批哈希读写（不存明文 argv）。 |
 | `src/workflow.js` | 配方/输入/`commandPolicy`/`subagents`/结构化输出 schema 严格校验与默认值。 |
 | `src/updater.js` | 公开 GitHub Release 检查、SemVer、安全分类与 DSH 原生 registry 更新委托。 |
@@ -376,10 +376,10 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 | `docs/HOT_UPDATE.md` | 两条更新通道、dshmarket 真实目录/资产前提、数据不丢失边界与实测范围。 |
 | `scripts/release-pack.mjs` | 本地生成 `release/` 两个 tgz、SHA256SUMS 与 release-manifest；不 push/publish。 |
 
-## 已知局限（0.5.0）
+## 已知局限（0.5.1）
 
 - 默认仍恰好一个主 `agent`；可选 `subagent` 仅在插件设置开启且配方显式声明 `subagents` 后允许。MVP 串行、每配方最多 4 个 subagent 步骤/实际调用（含 retry 尝试），没有并行子任务队列、递归委托、自动模型重试或多代理框架。预算只有提醒，不拦截。
-- subagent 的真实 native 调用只在 DSH Host 工具中可用；独立 CLI 或未注入回调的纯引擎调用会明确失败。自动测试以 fake provider/callback 与本机安装源码核对为证据，本轮未让真实付费模型执行一个子代理来核对 provider 数值；native 子 usage 若在结果结算时已回收则明确 unavailable。
+- subagent 的真实 native 调用只在 DSH Host 工具或由 Host 承载的运行控制台中可用；独立 CLI 或未注入回调的纯引擎调用会明确失败。0.5.1 的 live 验收已让真实模型完成运行控制台的隔离子 `agent` 步骤；`generic_workflow` 的独立 `subagent` action、native 子 usage 数值、预算提醒与真实计费对照仍主要由 fake provider/callback、安装源码核对和离线测试覆盖；native 子 usage 若在结果结算时已回收则明确 unavailable。
 - 设置页是 bundle 详情页里的受控 React 页面，不是独立设置框架；风险规则只是字面护栏，可能误报或被脚本内部行为绕过。DSH 对普通 config 的重启/HMR 可能使一次保存响应短暂断开；权威值以 profile 持久化与重载后的页面为准。未做完整无障碍/多语言逐像素审计，仅实测当前中文 Desktop 页面与静态双语键覆盖。
 - 原生“应用更新”只走 DSH registry 包路径（Git 指向插件页原生操作）；市场管理的 Release/npm 安装由 `dshmarket UPDATE-API-V1` 通道更新。`link:` 与直接本地 `file:` 安装仅检查并解释原因，本插件不自行下载覆盖。实际 live GitHub 元数据检查在此机器因操作系统/代理证书链 `UNABLE_TO_VERIFY_LEAF_SIGNATURE` 失败，UI 保留错误、未降级为不安全下载、未改安装；真实 registry 发布安装与真实市场 Apply 的线上更新均未实测。
 - 最终文件仅登记成功的 render/write（`final` 非 false）或 agent-only 的 `agent-result.md`；命令直接创建的文件/日志不会自动成为最终交付物。发布只支持工作区相对目标，不支持把产物写到工作区外绝对路径；只处理 UTF-8 文本最终文件。发布副本脱敏依赖声明 secret 和模式识别，不覆盖任意编码/自定义秘密。`replace` 覆盖同名生成文件且无法回滚被覆盖内容；新目录发布中途失败会清理本次写入。旧运行产物保持历史行为，不会追溯脱敏。
@@ -387,17 +387,18 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 - 普通 DSH 工具无交互审批 UI；`ask` 只能通过 CLI 或给 `startRun/submitRun/retryRun` 注入 `approve` 回调完成，否则 fail closed。`rememberApproved` 不是安全凭据；同会话同 argv 自动复用，若用户希望每次确认，请不要选择 `always`/`--remember`。默认 CLI 每次新会话；显式 `--session` 才跨进程复用。
 - DSH usage 读取使用 `sessionProjections.stateOf(session,'tokenUsage')`（与本任务指定一致；安装的 0.3.0-rc.2 源码将其标为 deprecated 但仍有实现）。它是会话累计差值，可能含同会话其他调用，不精确归属单步；Host 无投影或字段缺失时只显示 unavailable。未来 DSH 若移除旧 `stateOf`，需要改为持有投影 handle 或上游公开读取接口；本版没有伪造 token。
 - 本地步骤失败不自动重试/补偿；锁不自动过期；只快照配方 JSON，不冻结脚本/模板；没有 Windows Job Object 进程树终止保证。
-- 未做实时付费模型 provider usage 端到端实测或真实费用对照；benchmark 只测字节和离线脚本替身。本轮在 live 中文 Desktop 实际看到 0.5.0 单行 dock 渲染（含多个真实已完成配方），但用户当时正在同一应用编辑其他会话，未在 live 对话点击运行/触发真实隔离子智能体；该路径由 fake 原生 activation 自动测试和安装源码核对。未做完整无障碍/所有主题/语言/小屏逐像素审查。
+- 已在独立测试会话中完成真实模型端到端验收：隔离子会话 4/4 步、100%，完成 toast 与产品 `digest.md` 可见；主智能体正在执行回合时工作流独立并发完成，未向主会话模型上下文写入提示、子代理输出或产品正文。该轮未核对模型账户的实际计费，也未做完整无障碍、所有主题、所有语言或小屏的逐像素审查。取消按钮、输入前端校验、内部工具调用失败和真实线上 dshmarket Apply/回滚仍主要由自动测试或源码核对覆盖；benchmark 只测 UTF-8 字节与离线脚本替身。
 - 运行控制台的配方目录只读；坏 JSON/缺模板会被排除，命令策略/有界 subagent 设置仍按运行时护栏成功或 fail closed。UI “运行已完成的工作流”指已完成步骤的已编写配方；是否可运行仍取决于输入、命令 `ask/allow/deny` 和原生隔离子智能体可用性。隔离子任务失败/宿主重载中断会如实显示失败，不自动退回向主对话注入消息。
 - 隔离子智能体的 `agent` 步骤走原生 `spawn`，只返回 `{result:string}`；主会话不接收它的 transcript/完成通知，也不在进度/usage 里记账到主模型。若未来 DSH 改动 native subagent API，需要按安装源码复核。
-- `dshmarket` 线上 Apply 没有实际执行：本机 desktop profile 的官方市场未安装。0.4.0 GitHub Release 与浮动名资产已发布；本机观察到上游目录原条目固定在 `v0.3.0` 资产，已向上游提交浮动 tarball 更新 PR，需维护者审核合并/目录重建后才对旧市场安装生效（npm 包未发布）。已实现并按 dshmarket 1.88.11 源码核对公开 API 契约，用 fake 响应覆盖全部分支，未把 fake 说成真实市场 Apply，见 [`docs/RELEASE_CHECKLIST_0.4.0.md`](docs/RELEASE_CHECKLIST_0.4.0.md)。
+- `dshmarket` 线上 Apply/回滚没有在本机实际执行：本机 desktop profile 的官方市场未安装，当前开发挂载是 `link:` 副本，不参与市场自动更新。已实现并按 dshmarket 1.88.11 源码核对公开 API 契约，用 fake 响应覆盖成功、失败、重启与回滚分支；未把 fake 或本地重载说成真实市场 Apply。真实线上更新需在由市场管理的旧安装上验收（npm registry 包未发布），目录与 Release 的发布状态见下节。
 
 ## 发布状态
 
-- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。0.5.0 源码提交并推送到 `main`，创建标签 `v0.5.0` 与 GitHub Release；`package.json` 与 `src/config.js` 均为 0.5.0。npm registry 包未发布。
-- **更新包**：GitHub Release `v0.5.0` 已上传 `dsh-generic-workflow-0.5.0.tgz`、浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`；两 tgz 同字节，可从 Release 页下载。`npm run release:pack` 可重建本地 `release/` 产物（被 git/npm ignore，不进插件包）。0.4.0 历史验收见 [`docs/RELEASE_CHECKLIST_0.4.0.md`](docs/RELEASE_CHECKLIST_0.4.0.md)。
-- **插件市场**：目录条目更新 PR [awesome-dsh-plugin#26353](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26353) **已合并**；上游 `data/plugins/JY129279__dsh-generic-workflow.yml` 已指向 `releases/latest/download/dsh-generic-workflow.tgz` 并同步了 0.5.0 描述。旧客户端/市场缓存可能需要刷新或重启后才看到新条目，实际线上市场 Apply 仍未在本机实测，应在按市场管理的旧安装上验收。
-- **兼容性**：`engines.dsh: "^0.3.0-rc.2"`，在已安装 DSH `0.3.0-rc.2` 上核对 `ctx.subagents.startActivation`（spawn、caller delivery、结构化输出、子会话 meta）、`agents`、`workingDirectory`、Client slots（`conversation.input.dock`）、`inputActions.notify`、`connection.fetch`、`configEditor`、`pluginManager` 与 dshmarket `UPDATE-API-V1` 源码/文档；其他 0.3.x 版本未逐一实测。`client.js` 是自包含浏览器模块，无新增运行时 npm 依赖；默认旧配方仍然恰好一个 `agent` 步骤、命令默认 `allow`。
+- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。0.5.1 源码提交并推送到 `main`，创建标签 `v0.5.1` 与 GitHub Release；`package.json` 与 `src/config.js` 均为 0.5.1。npm registry 包未发布。
+- **更新包**：GitHub Release `v0.5.1` 已上传 `dsh-generic-workflow-0.5.1.tgz`、浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`；两 tgz 同字节，可从 Release 页下载。`npm run release:pack` 可重建本地 `release/` 产物（被 git/npm ignore，不进插件包）。0.5.0 是运行控制台的首发版；0.5.1 是修复真实模型隔离子会话启动与失败反馈的补丁版，历史资产保留在原 Release。
+- **仓库介绍**：GitHub About、根 README、包的 `description` 与中英 locale 同步为 0.5.1 的功能与修复说明：真实模型隔离子会话执行、成功/失败如实反馈，以及热更新保留工作区配方、运行产物和已发布产品。
+- **插件市场**：原目录 PR [#26353](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26353) 已合并，上游条目 `data/plugins/JY129279__dsh-generic-workflow.yml` 指向 `releases/latest/download/dsh-generic-workflow.tgz`。0.5.1 中英介绍更新 PR 为 [#26494](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26494)；合并与线上目录核验状态以该 PR 和上游文件为准。旧客户端/市场缓存可能需要刷新或重启后才看到新介绍与版本；实际线上市场 Apply 仍未在本机实测，应在按市场管理的旧安装上验收。
+- **兼容性**：`engines.dsh: "^0.3.0-rc.2"`，在已安装 DSH Desktop `0.3.0-rc.2` 上核对并真机验收 `ctx.subagents.startActivation`（spawn、caller delivery、`maxDepth:1` 绝对深度、结构化输出、子会话 meta）、`inputActions.notify`、`conversation.input.dock` 等实际运行路径，并结合源码核对 `agents`、`workingDirectory`、`connection.fetch`、`configEditor`、`pluginManager` 与 dshmarket `UPDATE-API-V1`。其他 0.3.x 版本未逐一实测。`client.js` 是自包含浏览器模块，无新增运行时 npm 依赖；默认旧配方仍恰好一个 `agent` 步骤、命令默认 `allow`。
 
 ## License
 

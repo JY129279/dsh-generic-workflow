@@ -1,7 +1,7 @@
 {
   "name": "dsh-generic-workflow",
-  "version": "0.5.0",
-  "description": "A DeepSeek Harness local workflow runner with a single-line composer run console, isolated native-agent execution with live progress and product notifications, bounded subagents, command guardrails, settings UI and hot updates through DSH or the plugin market.",
+  "version": "0.5.1",
+  "description": "A DeepSeek Harness local workflow runner with a single-line Run/Cancel console, isolated native-agent execution with live progress and product notifications, bounded subagents, command guardrails and hot updates that preserve workspace recipes and products. v0.5.1 fixes native child-session depth and reports execution failures accurately.",
   "license": "MIT",
   "author": "Generic Workflow contributors",
   "homepage": "https://github.com/JY129279/dsh-generic-workflow#readme",
