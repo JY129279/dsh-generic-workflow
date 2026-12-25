@@ -24,7 +24,7 @@
 
 - `npm run check`：35 JavaScript 模块语法通过，7 JSON 与 manifest 通过；`npm test` **71 项通过 / 0 失败 / 0 跳过**；`npm run demo`、`npm run benchmark`（工具 description/schema 未变）；`npm run release:pack` 生成本地 0.5.0 双 tgz。
 - live DSH Desktop 0.3.0-rc.2：通过 link 挂载 + HMR，实际观察到 `conversation.input.dock` occupant `generic-workflow-run-dock` 活跃，控制台真实单行渲染在输入框上方并读取到已完成配方（包含正在使用的其他工作区）。**未在 live 对话点击运行或调用真实付费模型子智能体**：当时用户正在同一桌面编辑其他会话，为避免打断/污染主对话，只用 fake 原生 activation 跑完整成功/失败链；真实 DSH native spawn 契约按安装版源码核对。隔离子结果字数限制/真实 provider 延迟/不同模型结构化遵从度仍应独立验收。
-- 0.5.0 已提交并推送到 `main`、创建标签与 GitHub Release，上传版本化/浮动名 tgz、校验和与 manifest；npm registry 仍未发布，市场上游目录更新 PR 仍待审核。发布包的 manifest 与源码提交一致，在线资产校验和以 GitHub Release 为准。
+- 0.5.0 已提交并推送到 `main`、创建标签与 GitHub Release，上传版本化/浮动名 tgz、校验和与 manifest；npm registry 仍未发布。市场上游目录更新 PR #26353 已合并，raw 条目已核对为浮动 Release 资产与 0.5.0 文案；真实线上 dshmarket Apply 仍未在本机实测。发布包的 manifest 与源码提交一致，在线资产校验和以 GitHub Release 为准。
 
 ## [0.4.0] - 2026-12-25
 

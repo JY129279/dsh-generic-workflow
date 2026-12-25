@@ -1,4 +1,6 @@
-# Generic Workflow 0.4.0 发布与热更新清单
+# Generic Workflow 0.4.0 发布与热更新清单（历史）
+
+> 历史验收快照：0.4.0 发布时目录 PR 尚待审核。后续状态：PR [#26353](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26353) 已合并，0.5.0 已发布为最新正式版；最新交接状态见根目录 `MAINTENANCE_HANDOFF.md`。
 
 状态：**源码、测试、打包完成；0.4.0 源码已推送，GitHub Release v0.4.0 已发布并上传资产；市场上游目录更新 PR 已提交待审核；npm 未发布；真实线上市场 Apply 留待上游目录生效后独立验收**。2026-12-25（Asia/Shanghai）。
 

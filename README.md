@@ -44,7 +44,7 @@ AI 的推荐工作流、最少提问模板和配方约定见 [`docs/AI_AUTHORING
   dsh plugin --profile <你的profile> add https://github.com/JY129279/dsh-generic-workflow/releases/download/v0.5.0/dsh-generic-workflow-0.5.0.tgz
   ```
 
-  已发布资产为 `dsh-generic-workflow-0.5.0.tgz`、同字节浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`。**npm registry 包 `dsh-generic-workflow` 未发布**；市场上游目录 PR 仍待审核（[`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)）。本地产物 `release/` 被忽略，不进插件包。
+  已发布资产为 `dsh-generic-workflow-0.5.0.tgz`、同字节浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`。**npm registry 包 `dsh-generic-workflow` 未发布**；市场上游目录 PR [#26353](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26353) 已合并为浮动资产条目，旧客户端缓存可能仍需刷新（[`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)）。本地产物 `release/` 被忽略，不进插件包。
 
 安装后只注册一个模型工具 `generic_workflow`，并在 DSH 插件详情页的 **Plugins → 已安装 → Generic Workflow** 内提供真实设置/管理页，在对话输入框上方提供上述条件显示的单行运行控制台。`sessionProjections` 是**可选** usage 来源，不是加载硬依赖。
 
@@ -396,7 +396,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 - **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。0.5.0 源码提交并推送到 `main`，创建标签 `v0.5.0` 与 GitHub Release；`package.json` 与 `src/config.js` 均为 0.5.0。npm registry 包未发布。
 - **更新包**：GitHub Release `v0.5.0` 已上传 `dsh-generic-workflow-0.5.0.tgz`、浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`；两 tgz 同字节，可从 Release 页下载。`npm run release:pack` 可重建本地 `release/` 产物（被 git/npm ignore，不进插件包）。0.4.0 历史验收见 [`docs/RELEASE_CHECKLIST_0.4.0.md`](docs/RELEASE_CHECKLIST_0.4.0.md)。
-- **插件市场**：已向 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 提交目录条目更新 PR，将固定旧资产改为 `releases/latest/download/dsh-generic-workflow.tgz` 并同步描述；上游合并/重建索引前，旧缓存条目仍可能显示旧来源。代码已支持公开 dshmarket 更新 API，真实市场 Apply 仍需上游合并后在按市场管理的旧安装上验收。
+- **插件市场**：目录条目更新 PR [awesome-dsh-plugin#26353](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26353) **已合并**；上游 `data/plugins/JY129279__dsh-generic-workflow.yml` 已指向 `releases/latest/download/dsh-generic-workflow.tgz` 并同步了 0.5.0 描述。旧客户端/市场缓存可能需要刷新或重启后才看到新条目，实际线上市场 Apply 仍未在本机实测，应在按市场管理的旧安装上验收。
 - **兼容性**：`engines.dsh: "^0.3.0-rc.2"`，在已安装 DSH `0.3.0-rc.2` 上核对 `ctx.subagents.startActivation`（spawn、caller delivery、结构化输出、子会话 meta）、`agents`、`workingDirectory`、Client slots（`conversation.input.dock`）、`inputActions.notify`、`connection.fetch`、`configEditor`、`pluginManager` 与 dshmarket `UPDATE-API-V1` 源码/文档；其他 0.3.x 版本未逐一实测。`client.js` 是自包含浏览器模块，无新增运行时 npm 依赖；默认旧配方仍然恰好一个 `agent` 步骤、命令默认 `allow`。
 
 ## License
