@@ -9,7 +9,7 @@
 | 项目 | 当前值 |
 |---|---|
 | 仓库 | <https://github.com/JY129279/dsh-generic-workflow>（MIT） |
-| 默认分支 / 当前 HEAD | `main` / `80ce17f28e348f1c28630cbe1b29089dda4a233a`（本维护手册提交）；产品发布/标签提交为 `d228e5e58c088b22091b50c427eb70bcacbccad8` |
+| 分支 / 产品发布提交 | `main` 跟踪 `origin/main`；`v0.5.0` 标签与产品的发布提交为 `d228e5e58c088b22091b50c427eb70bcacbccad8`。本手册在标签之后的文档提交中；查当前 HEAD 用 `git log -1 --oneline` |
 | 当前版本 | `0.5.0`（`package.json`、`src/config.js` 一致） |
 | 标签 | `v0.5.0`（本地与远端均指向 `d228e5e…`；本地 annotated tag 与因网络重试经 API 创建的远端 tag 对象可能不同， peeled commit 相同） |
 | 最新 GitHub Release | <https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.5.0>，正式版，4 个资产 |
@@ -355,7 +355,7 @@ git diff --check
 
 ## 10. 交接完成检查表
 
-- [x] 产品发布提交与维护手册均已提交并推送到 `origin/main`；当前 HEAD 是手册提交 `80ce17f…`，工作树干净，运行时代码/已发布资产仍对应 `d228e5e…`。
+- [x] 产品发布提交与维护手册均已提交并推送到 `origin/main`；工作树干净，`v0.5.0` 标签、发布资产与运行时代码仍对应 `d228e5e…`，后续文档提交不改变已发布包。
 - [x] 标签 `v0.5.0`、正式 GitHub Release、4 个资产与公开哈希已核验。
 - [x] 上游市场条目已合并为浮动 Release 资产与最新文案。
 - [x] `release-manifest.json` 显示 `sourceDirty=false`、47 文件、与本地发布资产哈希一致。
