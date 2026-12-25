@@ -1,6 +1,6 @@
 # Generic Workflow 维护与更新交接手册
 
-> 交接快照时间：**2026-12-25 15:21（Asia/Shanghai）**。适用发布：**v0.5.0**。
+> 交接快照时间：**2026-12-25 15:26（Asia/Shanghai）**。适用发布：**v0.5.0**。
 > 本文面向后续维护者，记录当前真实状态、架构边界、发布/回滚/热更新流程、排查方法和已知缺口。
 > 文件放在仓库根目录，不在 `package.json` 的 `files` 白名单内，不会改变已发布 npm 包/tgz 的内容。
 
@@ -9,7 +9,7 @@
 | 项目 | 当前值 |
 |---|---|
 | 仓库 | <https://github.com/JY129279/dsh-generic-workflow>（MIT） |
-| 默认分支 / 当前 HEAD | `main` / `d228e5e58c088b22091b50c427eb70bcacbccad8` |
+| 默认分支 / 当前 HEAD | `main` / `80ce17f28e348f1c28630cbe1b29089dda4a233a`（本维护手册提交）；产品发布/标签提交为 `d228e5e58c088b22091b50c427eb70bcacbccad8` |
 | 当前版本 | `0.5.0`（`package.json`、`src/config.js` 一致） |
 | 标签 | `v0.5.0`（本地与远端均指向 `d228e5e…`；本地 annotated tag 与因网络重试经 API 创建的远端 tag 对象可能不同， peeled commit 相同） |
 | 最新 GitHub Release | <https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.5.0>，正式版，4 个资产 |
@@ -355,7 +355,7 @@ git diff --check
 
 ## 10. 交接完成检查表
 
-- [x] 发布时 Git 工作树干净，`main`/`origin/main` 指向已发布的 `d228e5e…`；本次新增的本维护手册是唯一未跟踪文件，可单独提交为文档变更，不改变运行时或已发布资产。
+- [x] 产品发布提交与维护手册均已提交并推送到 `origin/main`；当前 HEAD 是手册提交 `80ce17f…`，工作树干净，运行时代码/已发布资产仍对应 `d228e5e…`。
 - [x] 标签 `v0.5.0`、正式 GitHub Release、4 个资产与公开哈希已核验。
 - [x] 上游市场条目已合并为浮动 Release 资产与最新文案。
 - [x] `release-manifest.json` 显示 `sourceDirty=false`、47 文件、与本地发布资产哈希一致。
