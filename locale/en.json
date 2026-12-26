@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Generic Workflow",
-    "description": "Run trusted local serial workflows with one main agent step, optional bounded structured subagents (off by default), provider-usage observation and read-only help/lint/inspect/outputs. v0.6.0 requires explicit approval by default: commands need an explicit allow rule in a trusted recipe, and ordinary DSH tool calls fail closed on unapproved ask steps. New runs freeze the normalized recipe and engine-managed templates, verify their digests before submit or retry, and disclose external scripts that remain unfrozen. The single-line Run/Cancel console, live progress, isolated native-agent execution, product notifications and update paths preserving workspace data remain available. Command steps are trusted local code, not a sandbox.",
+    "description": "Run trusted local serial workflows with one main agent step, optional bounded structured subagents (off by default), provider-usage observation and read-only help/lint/inspect/outputs. Commands ask for human approval by default: they run directly only with an explicit trusted allow rule, or one at a time after you click Run and choose Approve once or Reject in the console above the composer. Ordinary DSH tool calls have no interactive approval and fail closed on unapproved ask steps. New runs freeze the normalized recipe and engine-managed templates, verify their digests before submit or retry, and disclose external scripts that remain unfrozen. The Run/Cancel console shows live progress, runs the agent step in an isolated native child, delivers product notifications and preserves workspace data through updates. Command steps are trusted local code, not a sandbox.",
     "detail": "docs/DETAIL.md"
   }
 }

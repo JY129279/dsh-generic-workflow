@@ -20,6 +20,7 @@ import { MAX_RESULT_BYTES } from './workflow.js'
 export const RUN_RECORD_VERSION = 1
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const MAX_INPUT_BYTES = 64 * 1024
+const APPROVAL_ID = /^[a-f0-9]{64}$/
 
 function oneLine(value, limit = 240) {
   return String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit)
@@ -155,10 +156,31 @@ function readRunRecords(file) {
 function projectCancelled(run, error) {
   if (run.status === 'completed') return { ...run, workerStatus: 'done' }
   const percent = Math.min(99, Math.floor((run.completedSteps / Math.max(1, run.totalSteps)) * 100))
+  // Aborting a pending approval makes the engine record that command step as
+  // failed (the callback answered "not approved"). Once this worker has been
+  // cancelled, project exactly that cancellation-induced outcome as cancelled;
+  // unrelated genuine failures keep their original status and error.
+  const cancellationCodes = new Set(['COMMAND_APPROVAL_REJECTED', 'ABORTED', 'RUN_CANCELLED'])
+  let changed = false
+  const steps = run.steps.map((step) => {
+    if (step.status === 'running' || step.status === 'awaiting_agent') {
+      changed = true
+      return { ...step, status: 'cancelled' }
+    }
+    if (step.status === 'failed' && cancellationCodes.has(step.error?.code)) {
+      changed = true
+      const { error: _error, ...rest } = step
+      return { ...rest, status: 'cancelled' }
+    }
+    return step
+  })
+  // A real command failure that was already durable wins over a late cancel.
+  if (!changed && run.status === 'failed') return { ...run, workerStatus: 'done' }
   return {
     ...run, status: 'cancelled', workerStatus: 'cancelled', percent, activeStepId: null,
     error: error ?? { code: 'RUN_CANCELLED', message: 'cancelled by the user from the run console' },
-    steps: run.steps.map((step) => step.status === 'running' || step.status === 'awaiting_agent' ? { ...step, status: 'cancelled' } : step),
+    failedSteps: steps.filter((step) => step.status === 'failed').length,
+    steps,
   }
 }
 
@@ -209,6 +231,60 @@ export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultCha
   let disposed = false
   const starting = new Map()
   const workers = new Map()
+  // Pending command approvals live only in Host memory. They are never written
+  // to ui-runs.json, the workspace, progress responses, or a model conversation.
+  const approvals = new Map()
+  const approvalBySession = new Map()
+
+  const publicApproval = (record) => record ? {
+    id: record.id,
+    stepId: record.request.stepId,
+    command: record.request.command,
+    argv: record.request.argv,
+    policySource: record.request.policySource,
+    reason: record.request.reason,
+    createdAt: record.createdAt,
+  } : null
+
+  /**
+   * Ask the browser's Run console about one concrete invocation. The engine
+   * supplies an already-redacted executable and arguments; approval is bound
+   * to this exact pending call and can be settled once. Aborting the owning
+   * start/worker counts as denial, so cancellation never releases a command.
+   */
+  const requestApproval = (sessionId, request, signal) => new Promise((resolve) => {
+    if (signal?.aborted) { resolve(false); return }
+    if (approvalBySession.has(sessionId)) {
+      resolve(false)
+      return
+    }
+    const id = randomBytes(32).toString('hex')
+    let settled = false
+    const onAbort = () => settle(false)
+    const record = {
+      id, sessionId, createdAt: now().toISOString(), resolve,
+      request: {
+        stepId: oneLine(request?.stepId, 80),
+        command: oneLine(request?.command, 240),
+        argv: [request?.executable, ...(Array.isArray(request?.args) ? request.args : [])].map((item) => String(item ?? '')),
+        policySource: oneLine(request?.policySource, 160),
+        reason: oneLine(request?.reason, 240),
+      },
+    }
+    const settle = (approved) => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener?.('abort', onAbort)
+      approvals.delete(id)
+      if (approvalBySession.get(sessionId) === id) approvalBySession.delete(sessionId)
+      resolve(approved)
+    }
+    record.settle = settle
+    approvals.set(id, record)
+    approvalBySession.set(sessionId, id)
+    signal?.addEventListener?.('abort', onAbort, { once: true })
+  })
+  const pendingFor = (sessionId) => publicApproval(approvals.get(approvalBySession.get(sessionId)))
 
   const getService = (name) => {
     try { return typeof ctx?.get === 'function' ? ctx.get(name) : ctx?.[name] } catch { return undefined }
@@ -257,7 +333,7 @@ export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultCha
     if (worker.status === 'failed' && run.status === 'awaiting_agent') return projectFailed(run, worker.error ?? { code: 'AGENT_WORKER_FAILED', message: 'the isolated agent worker failed' }, worker.finishedAt ?? now().toISOString())
     return { ...run, workerStatus: worker.status }
   }
-  const startWorker = (runId, agent, workspace) => {
+  const startWorker = (runId, agent, workspace, sessionId) => {
     const controller = new AbortController()
     const worker = { status: 'running', startedAt: now().toISOString(), controller }
     workers.set(runId, worker)
@@ -287,8 +363,15 @@ export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultCha
         if (Buffer.byteLength(answer, 'utf8') > MAX_RESULT_BYTES) {
           throw new FlowError('AGENT_RESULT_TOO_LARGE', `the isolated agent result exceeds ${MAX_RESULT_BYTES} bytes; no answer was submitted`)
         }
-        await submitRun({ workspace, runId, result: answer, pluginConfig, signal: controller.signal })
-        worker.status = 'done'
+        await submitRun({
+          workspace, runId, result: answer, pluginConfig, signal: controller.signal,
+          sessionId, rememberApproved: false,
+          approve: (request) => requestApproval(sessionId, request, controller.signal),
+        })
+        // submitRun records an approval rejection as a failed durable step.
+        // If the user cancelled meanwhile, the console's projection wins and
+        // must not be overwritten by a late resolved promise.
+        if (!worker.cancelled && !controller.signal.aborted) worker.status = 'done'
       } catch (error) {
         if (worker.cancelled || controller.signal.aborted) {
           worker.status = 'cancelled'
@@ -321,18 +404,18 @@ export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultCha
   return {
     stateFile,
     async getState(sessionId) {
-      if (disposed) return { ok: true, visible: false, workflows: [], run: null }
+      if (disposed) return { ok: true, visible: false, workflows: [], run: null, approval: null }
       const id = normalizeSessionId(sessionId)
       const agent = id ? agentFor(id) : undefined
-      if (!agent) return { ok: true, visible: false, workflows: [], run: null }
+      if (!agent) return { ok: true, visible: false, workflows: [], run: null, approval: null }
       const workspace = workspaceFor(agent)
-      if (!workspace) return { ok: true, visible: false, workflows: [], run: null }
+      if (!workspace) return { ok: true, visible: false, workflows: [], run: null, approval: null }
       const snapshot = loadReadyWorkflows(workspace, pluginConfig)
       let run = null
       if (sessions[id]?.runId) {
         try { run = await progressFor(id, workspace, sessions[id].runId) } catch { run = null }
       }
-      return { ok: true, visible: snapshot.workflows.length > 0, workflows: snapshot.workflows, run }
+      return { ok: true, visible: snapshot.workflows.length > 0, workflows: snapshot.workflows, run, approval: pendingFor(id) }
     },
     async start({ sessionId, workflow, inputs } = {}) {
       if (disposed) throw new FlowError('RUN_CONSOLE_DISPOSED', 'run console is no longer active')
@@ -367,6 +450,7 @@ export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultCha
           workspace, workflow, inputs: supplied, maxBytes: 2048, pluginConfig,
           sessionId: id, rememberApproved: false, signal: startController.signal,
           runSubagent: (request) => runNativeSubagent(ctx, agent, request),
+          approve: (request) => requestApproval(id, request, startController.signal),
         })
         let state
         try { state = await inspectRun(workspace, result.runId) } catch { state = null }
@@ -380,7 +464,7 @@ export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultCha
           workers.set(state.runId, { status: 'cancelled', error: { code: 'RUN_CANCELLED', message: 'cancelled by the user from the run console' } })
           persist()
         } else if (state.status === 'awaiting_agent') {
-          startWorker(state.runId, agent, workspace)
+          startWorker(state.runId, agent, workspace, id)
         }
         return { ok: true, run: decorate(state.runId, summarizeRunState(state)), ...(warning ? { warning } : {}), ...record }
       } finally {
@@ -412,6 +496,18 @@ export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultCha
       const run = decorate(tracked.runId, summarizeRunState(state))
       return { ok: true, status: worker?.status === 'cancelled' ? 'cancelling' : 'not-active', target: 'run', run }
     },
+    async decideApproval({ sessionId, approvalId, approved } = {}) {
+      if (disposed) throw new FlowError('RUN_CONSOLE_DISPOSED', 'run console is no longer active')
+      const id = normalizeSessionId(sessionId)
+      if (!id) throw new FlowError('SESSION_ID_INVALID', 'sessionId is invalid')
+      if (typeof approvalId !== 'string' || !APPROVAL_ID.test(approvalId)) throw new FlowError('APPROVAL_ID_INVALID', 'approvalId is invalid')
+      if (typeof approved !== 'boolean') throw new FlowError('INVALID_JSON', 'approved must be true or false')
+      const pending = approvals.get(approvalId)
+      // A mismatched session gets the same answer as an unknown/expired id.
+      if (!pending || pending.sessionId !== id) throw new FlowError('APPROVAL_NOT_PENDING', 'this command approval is no longer pending; no decision was applied')
+      pending.settle(approved)
+      return { ok: true, approvalId, decision: approved ? 'approved' : 'rejected' }
+    },
     async getStatus({ sessionId, runId } = {}) {
       const { id, workspace } = resolve(sessionId)
       const tracked = sessions[id]
@@ -420,10 +516,16 @@ export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultCha
       }
       const run = await progressFor(id, workspace, tracked.runId)
       if (!run) throw new FlowError('RUN_NOT_FOUND', 'the tracked workflow run is no longer present in this workspace')
-      return { ok: true, run }
+      return { ok: true, run, approval: pendingFor(id) }
     },
     dispose() {
       disposed = true
+      for (const pending of [...approvals.values()]) pending.settle(false)
+      approvals.clear()
+      approvalBySession.clear()
+      for (const controller of starting.values()) {
+        try { controller.abort() } catch { /* start may already be settling */ }
+      }
       for (const worker of workers.values()) {
         try { worker.controller.abort() } catch { /* worker may already be settled */ }
       }

@@ -2,9 +2,9 @@
 
 一个 DeepSeek Harness（DSH）本地串行工作流运行器：确定性步骤在工作区执行，唯一的主 `agent` 步骤负责需要模型判断或创作的部分。它适合步骤已经明确的本地材料处理，不是通用自动化平台、操作系统沙箱或任意任务编排系统。
 
-> 当前最新正式版 **0.6.0**。这是零运行时 npm 依赖、默认恰好一个主 agent 步骤的本地串行工作流运行器，保留旧配方、运行产物与热更新路径。**0.6.0 把命令默认改为人工批准 `ask`**，只有可信配方显式 `allow` 才直接执行；新 run 快照规范化配方与引擎读取的模板，提交/重试前校验摘要，并明确披露未冻结的外部脚本。**输入框上方的单行运行控制台**仅在当前工作区有结构完整的已完成配方时出现，提供配方选择、悬停说明、▶ 运行、■ 取消、进度与产品展示；隔离子智能体不向主对话注入提示、输出或完成通知。完整行为见下文；0.5.1 的真实模型验收属于历史版本，不代替 0.6.0 的真机验收。
+> 当前最新正式版 **0.7.0**。这是零运行时 npm 依赖、默认恰好一个主 agent 步骤的本地串行工作流运行器，保留旧配方、运行产物与热更新路径。命令默认仍是人工批准 `ask`，只有可信配方显式 `allow` 才直接执行；新 run 快照规范化配方与引擎读取的模板，提交/重试前校验摘要，并明确披露未冻结的外部脚本。**输入框上方的单行运行控制台**仅在当前工作区有结构完整的已完成配方时出现，提供配方选择、悬停说明、▶ 运行、■ 取消、进度与产品展示；**0.7.0 起，点运行后遇到 `ask` 命令会在控制台内停下来，由你逐条选择“批准一次”或“拒绝”**，批准不记入配方或会话记忆，取消也不会补跑。隔离子智能体不向主对话注入提示、输出或完成通知。完整行为见下文；历史真机验收属于对应版本，不代替 0.7.0 的实机验收。
 
-> **0.6.0 发布边界：** `commandPolicy` 缺失时默认 `ask`；普通 DSH 工具调用遇到未批准命令会 fail closed，可用随包 CLI 或注入审批回调。新 run 冻结规范化配方、`render.template`、`agent.promptFile` 并在提交/重试前校验；命令可执行文件、脚本、依赖、运行时读取的数据与子代理内部行为**不在冻结范围**，需要自行固定版本或校验哈希。结果会披露冻结范围与未冻结的外部脚本；极小 `maxBytes` 可能省略披露行，完整记录见 `state.json` 与 `execution-inputs.json`。旧 `chat-mode` 入口已弃用，仅保留兼容测试。
+> **0.7.0 发布边界：** `commandPolicy` 缺失时默认 `ask`。输入框上方的运行控制台对模型步骤前后的直接命令都提供逐命令人工审批；普通 DSH 工具调用没有交互审批界面，遇到未批准命令仍 fail closed，可用随包 CLI 或注入审批回调。新 run 冻结规范化配方、`render.template`、`agent.promptFile` 并在提交/重试前校验；命令可执行文件、脚本、依赖、运行时读取的数据与子代理内部行为**不在冻结范围**，需要自行固定版本或校验哈希。结果会披露冻结范围与未冻结的外部脚本；极小 `maxBytes` 可能省略披露行，完整记录见 `state.json` 与 `execution-inputs.json`。旧 `chat-mode` 入口已弃用，仅保留兼容测试。
 
 
 ![Generic Workflow 示意图：厚重的本地资料经确定性漏斗变成一张小提示卡，只为模型判断暂停，随后生成并保存结果](docs/preview.svg)
@@ -19,7 +19,7 @@
 1. 先听我描述我要重复做的事情，只问我必须由我回答的业务问题（材料在哪、想要什么输出、哪些步骤绝不能做），不要让我选字段名或手写 JSON。
 2. 帮我在当前工作区的 .generic-workflow/workflows/<取个名字>.json 起草一份配方；命令只用本机已有的可信程序，不拼 shell、不联网上传我的文件。新生成的配方只要有命令，就先把该命令步骤设为 policy:"ask"。
 3. 写好后先调用 {"action":"lint","workflow":"<名字>"}，用人话告诉我：会读哪些文件、会运行什么命令、哪一步才调用模型、结果保存到哪、有没有需要我审批的命令。我确认后再 start。
-4. 如果命令处于 ask，而 DSH 工具调用里没有交互审批界面，请直接用人话告诉我“这条命令还没获批，所以不会运行”，并说明可以用随包 CLI 审批，或在我明确确认后才调整可信配方策略；你绝不能绕过、自己批准或偷偷改成 allow。
+4. 如果命令处于 ask，而普通 DSH 工具调用里没有交互审批界面，请直接用人话告诉我“这条命令还没获批，所以不会运行”，并说明我可以自己用随包 CLI 审批、在输入框上方的运行控制台点运行并逐条选择“批准一次/拒绝”，或在我明确确认后才调整可信配方策略；你绝不能绕过、自己批准或偷偷改成 allow。
 5. 完成后调用 {"action":"outputs"} / {"action":"outputs","runId":"…"} 核对最终文件、大小、时间与发布位置，需要时用 file 查看有界预览；最后用一句话告诉我结果文件在哪、下次怎么再次运行。
 ```
 
@@ -30,6 +30,7 @@ AI 的推荐工作流、最少提问模板和配方约定见 [`docs/AI_AUTHORING
 - **位置与排版**：注册到 `conversation.input.dock`（输入框卡片上方），一条紧凑单行：`● 工作流 [选择配方 ▾]  N 个已完成 · 悬停查看输入与步骤  [▶ 运行] [■ 取消] ▾`。沿用 DSH composer/dock/CSS 主题变量，不再挤进工具行。
 - **条件显示**：当前 live 会话工作区没有结构完整的已完成配方时组件返回 `null`；坏 JSON、缺模板或半成品被排除。选择框可切换多个配方；悬停/聚焦详情按钮/运行中会展开输入表单与步骤列表，已填输入按配方保留，可选项留空用默认值，secret 字段不回显。
 - **按按钮直接运行/取消**：`▶ 运行` 是普通 `<button>`（不再是开关/滑块），点击后 Host 直接调用真实 durable engine `startRun` 执行本地步骤；遇到 `agent` 步骤时启动独立原生隔离子智能体完成受限提示，Host 校验非空且不超过 `MAX_RESULT_BYTES` 的结构化 `result` 后调用 `submitRun` 继续本地收尾/发布。0.5.1 按 DSH 的绝对深度语义传 `maxDepth:1`，允许直接隔离子会话执行，同时继续禁止它向深度 2 递归委托。整个过程不向主智能体追加消息或命令。`■ 取消` 始终在旁，启动中/运行中可用：只 abort 当前启动或隔离子智能体，run 投影为 `cancelled`、活动步骤 `⊘ 已取消`、停止计入活动进度；不触碰主 agent/主对话，可重新运行新 run，取消标记跨 Host 重载保留。
+- **`ask` 命令在按钮运行中由你亲自审批**：默认策略仍是 `ask`，不会为了按钮自动放行。`startRun`（模型步骤之前）和隔离 worker 的 `submitRun`（模型步骤之后）遇到需要人工批准的直接命令时都会先停住，在控制台内显示待批步骤、策略原因与逐项转义的完整 argv（已声明的 secret 脱敏）；在你选择 **批准一次** 或 **拒绝** 之前绝不 spawn。批准只对这一次调用有效，不改配方/默认策略、不记住批准；拒绝使该步骤以 `COMMAND_APPROVAL_REJECTED` 失败。等待期间点取消按拒绝处理并投影为 `cancelled`。这与普通 `generic_workflow` 工具调用仍无交互审批界面、`ask` 会以 `COMMAND_APPROVAL_REQUIRED` fail closed 是两条不同路径。
 - **进度与步骤**：运行行实时显示进度条与 `##%`、`completed/total 步`、当前阶段/活动步骤；详情逐项显示 `等待 / 进行中·智能体待命 / 已完成 / 失败` 与错误码。进度来自 engine `state.json`：已完成步骤计 1，活动步骤计 0.5，向下取整，非 completed 最高 99%，仅 completed 为 100%。轮询 650ms，不编造进度。**若隔离子 worker 启动失败或 Host 重载将其中断，投影把活动步骤标为 `failed` 并写入真实错误码、消息和固定耗时，只按已完成步骤计百分比，不再显示“待命”或持续计时；不伪造引擎终态。**
 - **完成提示与产品**：Host 观察到同一 runId 进入 `completed` 后，控制台自动展开产品区并显示 toast + DSH composer 通知（`inputActions.notify`），列出登记的最终文件/发布目录；失败提示真实失败步骤与错误码。轮询状态保存在 `$DSH_HOME/generic-workflow/ui-runs.json`，只存 runId/workflow/启动时间，不含输入或 secret。
 - **鼠标悬停使用提示**：选择器、运行/取消按钮、详情箭头、进度、每个输入字段与步骤行、产品区以及设置页主要操作都有 `title` 悬停说明和 `aria-label`。输入说明不再单行省略，悬停完整显示名称/类型/必填或可选/默认值/配方描述/使用提示；secret 不显示默认值，提示只用于本次运行且不会回显。运行中可悬停取消按钮确认只取消工作流隔离任务、不影响主智能体。
@@ -41,13 +42,13 @@ AI 的推荐工作流、最少提问模板和配方约定见 [`docs/AI_AUTHORING
 
 - **DSH 插件管理**：在插件页选择本地目录，或让 `plugin_manager` 的 `install_bundle` 指向本仓库目录。
 - **GitHub 源码**：`dsh plugin --profile <你的profile> add github:JY129279/dsh-generic-workflow`。
-- **预构建包与更新包**：GitHub 已发布 [v0.6.0](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.6.0)，提供默认人工批准的命令策略、引擎托管模板冻结与如实披露，以及既有运行控制台。安装或升级到该 Release：
+- **预构建包与更新包**：GitHub 已发布 [v0.7.0](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.7.0)，提供运行控制台内的逐命令人工审批、默认 `ask`、引擎托管模板冻结与如实披露。安装或升级到该 Release：
 
   ```sh
-  dsh plugin --profile <你的profile> add https://github.com/JY129279/dsh-generic-workflow/releases/download/v0.6.0/dsh-generic-workflow-0.6.0.tgz
+  dsh plugin --profile <你的profile> add https://github.com/JY129279/dsh-generic-workflow/releases/download/v0.7.0/dsh-generic-workflow-0.7.0.tgz
   ```
 
-  已发布资产为 `dsh-generic-workflow-0.6.0.tgz`、同字节浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`。**npm registry 包 `dsh-generic-workflow` 未发布**；市场目录继续使用 `releases/latest/download/dsh-generic-workflow.tgz` 浮动资产，旧客户端缓存可能需要刷新或重启（[`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)）。本地产物 `release/` 被忽略，不进插件包。
+  已发布资产为 `dsh-generic-workflow-0.7.0.tgz`、同字节浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`。**npm registry 包 `dsh-generic-workflow` 未发布**；市场目录继续使用 `releases/latest/download/dsh-generic-workflow.tgz` 浮动资产，旧客户端缓存可能需要刷新或重启（[`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)）。本地产物 `release/` 被忽略，不进插件包。
 
 安装后只注册一个模型工具 `generic_workflow`，并在 DSH 插件详情页的 **Plugins → 已安装 → Generic Workflow** 内提供真实设置/管理页，在对话输入框上方提供上述条件显示的单行运行控制台。`sessionProjections` 是**可选** usage 来源，不是加载硬依赖。
 
@@ -72,7 +73,7 @@ npm run benchmark   # 可复现的 UTF-8 字节对照，自动清理 bench/.work
 
 模型会 `list` → `start`（本地收集、分析后暂停，只返回有界提示）→ 完成提示并 `submit`（本地渲染并保存 `digest.md`）。产物在 `.generic-workflow/runs/<runId>/digest.md`；换会话后可凭 `runId` 调 `status` 取回当前有界提示，再 `submit`。`status` 还会附一行紧凑的 `agentUsage`。
 
-### 3. 用 CLI 体验（尤其用于交互审批）
+### 3. 用 CLI 体验（也可在终端里交互审批）
 
 仓库自带零依赖 CLI `scripts/workflow-cli.mjs`，安装包后 bin 名为 `generic-workflow`。它也支持 `list / lint / help / start / status / inspect / submit / retry`。
 
@@ -232,7 +233,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 页面提供：
 
-1. **命令护栏**：插件默认策略为 `ask`（需人工批准），可在 `allow / ask / deny` 中选择更严格或明确放宽；内置危险规则开关（默认关闭），开启后对直接调用的 `shutdown/diskpart/format/…`、`rm/del/rmdir/…` 的递归/强制参数、常见 shell 删除/格式化字样做 deny。UI 明示字面规则可被脚本内部绕过，不是沙箱；也明示普通工具无交互审批，ask 会 fail closed。插件默认只用于未显式配置自身 `commandPolicy` 的旧配方或未指定默认值的调用；recipe 明确策略不受覆盖，危险规则开启后可压过配方 `allow`。
+1. **命令护栏**：插件默认策略为 `ask`（需人工批准），可在 `allow / ask / deny` 中选择更严格或明确放宽；内置危险规则开关（默认关闭），开启后对直接调用的 `shutdown/diskpart/format/…`、`rm/del/rmdir/…` 的递归/强制参数、常见 shell 删除/格式化字样做 deny。UI 明示字面规则可被脚本内部绕过，不是沙箱；也明示普通工具无交互审批，ask 会 fail closed；输入框上方的运行控制台则会停下来，由用户在界面中批准一次或拒绝。插件默认只用于未显式配置自身 `commandPolicy` 的旧配方或未指定默认值的调用；recipe 明确策略不受覆盖，危险规则开启后可压过配方 `allow`。
 2. **有界 subagent**：默认关闭开关、`maxCount`（1–4）、`maxConcurrency`（1–2）；说明串行实际边界与尝试计数规则。
 3. **Usage 观测与预算提醒**：`usage.observe` 开关；可选 `budgetWarnTokens` 正整数（留空关闭）。预算仅当已报告 agentUsage 超过阈值时在 `status` 末尾增加 `budgetNotice=above-warn-threshold(N)-not-enforced`，不拦截、不估算 token。
 4. **版本与更新**：显示当前版本、安装来源、DSH 原生更新能力和上次检查结果。Host 检查只 GET 公开 `https://api.github.com/repos/JY129279/dsh-generic-workflow/releases/latest`，校验稳定 SemVer 与 HTTPS 字段，不携带凭据、不跟随重定向；网络/证书/HTTP/限流/无效 JSON 都显示明确错误且不改当前安装。页面同时探测同源 `dshmarket` 公开更新 API，独立显示市场的已安装/目标版本、市场热更新按钮与可用的回滚操作（见下）。
@@ -350,7 +351,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 ## 验证与开发
 
-`npm test` 使用 `node:test`，不访问网络、无需安装依赖。当前 **0.6.0 共 75 项通过**：在 0.5.1 的 72 项基础上新增默认 `ask`、可信示例显式放行、执行输入快照冻结/篡改检测、外部脚本未冻结披露与旧 run 兼容等回归。`npm run check` 通过，离线 demo 与 benchmark 可运行。0.6.0 未执行真实模型端到端、取消按钮实机或正式渠道热更新验收；历史实机边界见 `CHANGELOG.md` 0.5.1 与 [`docs/RUN_CONSOLE.md`](docs/RUN_CONSOLE.md)。
+`npm test` 使用 `node:test`，不访问网络、无需安装依赖。当前 **0.7.0 共 76 项通过**：在 0.6.0 的 75 项基础上新增运行控制台前置/后置命令的逐条人工批准、拒绝、取消、脱敏 argv、一次性决定不落盘，以及审批区提交锁定与双语提示等回归。`npm run check` 通过，离线 demo 与 benchmark 可运行。0.7.0 的验证为自动测试与离线检查，未执行真实浏览器点击、真实模型端到端或正式渠道热更新验收；历史实机边界见 `CHANGELOG.md` 0.5.1 与 [`docs/RUN_CONSOLE.md`](docs/RUN_CONSOLE.md)。
 
 核心文件：
 
@@ -381,7 +382,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 | `docs/HOT_UPDATE.md` | 两条更新通道、dshmarket 真实目录/资产前提、数据不丢失边界与实测范围。 |
 | `scripts/release-pack.mjs` | 本地生成 `release/` 两个 tgz、SHA256SUMS 与 release-manifest；不 push/publish。 |
 
-## 已知局限（0.6.0）
+## 已知局限（0.7.0）
 
 - 默认仍恰好一个主 `agent`；可选 `subagent` 仅在插件设置开启且配方显式声明 `subagents` 后允许。MVP 串行、每配方最多 4 个 subagent 步骤/实际调用（含 retry 尝试），没有并行子任务队列、递归委托、自动模型重试或多代理框架。预算只有提醒，不拦截。
 - subagent 的真实 native 调用只在 DSH Host 工具或由 Host 承载的运行控制台中可用；独立 CLI 或未注入回调的纯引擎调用会明确失败。0.5.1 的 live 验收已让真实模型完成运行控制台的隔离子 `agent` 步骤；`generic_workflow` 的独立 `subagent` action、native 子 usage 数值、预算提醒与真实计费对照仍主要由 fake provider/callback、安装源码核对和离线测试覆盖；native 子 usage 若在结果结算时已回收则明确 unavailable。
@@ -389,7 +390,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 - 原生“应用更新”只走 DSH registry 包路径（Git 指向插件页原生操作）；市场管理的 Release/npm 安装由 `dshmarket UPDATE-API-V1` 通道更新。`link:` 与直接本地 `file:` 安装仅检查并解释原因，本插件不自行下载覆盖。实际 live GitHub 元数据检查在此机器因操作系统/代理证书链 `UNABLE_TO_VERIFY_LEAF_SIGNATURE` 失败，UI 保留错误、未降级为不安全下载、未改安装；真实 registry 发布安装与真实市场 Apply 的线上更新均未实测。
 - 最终文件仅登记成功的 render/write（`final` 非 false）或 agent-only 的 `agent-result.md`；命令直接创建的文件/日志不会自动成为最终交付物。发布只支持工作区相对目标，不支持把产物写到工作区外绝对路径；只处理 UTF-8 文本最终文件。发布副本脱敏依赖声明 secret 和模式识别，不覆盖任意编码/自定义秘密。`replace` 覆盖同名生成文件且无法回滚被覆盖内容；新目录发布中途失败会清理本次写入。旧运行产物保持历史行为，不会追溯脱敏。
 - command policy 是简单 basename/argv 字面子串规则，可被可信脚本内部行为绕过；它只守 recipe 直接调用。参数子串 allow/deny 可能误报，不解析 `bash -c`、PowerShell、cmd 或脚本内容；不做 shell 语法分析。
-- 普通 DSH 工具无交互审批 UI；`ask` 只能通过 CLI 或给 `startRun/submitRun/retryRun` 注入 `approve` 回调完成，否则 fail closed。`rememberApproved` 不是安全凭据；同会话同 argv 自动复用，若用户希望每次确认，请不要选择 `always`/`--remember`。默认 CLI 每次新会话；显式 `--session` 才跨进程复用。
+- 普通 DSH 工具无交互审批 UI；`ask` 可由随包 CLI、输入框上方的运行控制台（逐命令批准一次/拒绝）或给 `startRun/submitRun/retryRun` 注入自身 `approve` 回调来人工确认；没有任何回调时 fail closed。运行控制台不写批准记忆；`rememberApproved` 不是安全凭据，只对 CLI `--remember`/`always` 等明确选择生效，同会话同 argv 自动复用，若用户希望每次确认，请不要选择 `always`/`--remember`。默认 CLI 每次新会话；显式 `--session` 才跨进程复用。
 - DSH usage 读取使用 `sessionProjections.stateOf(session,'tokenUsage')`（与本任务指定一致；安装的 0.3.0-rc.2 源码将其标为 deprecated 但仍有实现）。它是会话累计差值，可能含同会话其他调用，不精确归属单步；Host 无投影或字段缺失时只显示 unavailable。未来 DSH 若移除旧 `stateOf`，需要改为持有投影 handle 或上游公开读取接口；本版没有伪造 token。
 - 本地步骤失败不自动重试/补偿；锁不自动过期；新 run 冻结配方 JSON、`render.template` 和 `agent.promptFile`，但不冻结命令可执行文件、脚本、依赖、运行时收集的源文件或子代理内部行为；旧 run 无冻结清单；没有 Windows Job Object 进程树终止保证。
 - 已在独立测试会话中完成真实模型端到端验收：隔离子会话 4/4 步、100%，完成 toast 与产品 `digest.md` 可见；主智能体正在执行回合时工作流独立并发完成，未向主会话模型上下文写入提示、子代理输出或产品正文。该轮未核对模型账户的实际计费，也未做完整无障碍、所有主题、所有语言或小屏的逐像素审查。取消按钮、输入前端校验、内部工具调用失败和真实线上 dshmarket Apply/回滚仍主要由自动测试或源码核对覆盖；benchmark 只测 UTF-8 字节与离线脚本替身。
@@ -399,11 +400,11 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 ## 发布状态
 
-- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。0.6.0 源码提交并推送到 `main`，创建标签 `v0.6.0` 与 GitHub Release；`package.json` 与 `src/config.js` 均为 0.6.0。npm registry 包未发布。
-- **更新包**：GitHub Release `v0.6.0` 已上传 `dsh-generic-workflow-0.6.0.tgz`、浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`；两 tgz 同字节。`npm run release:pack` 可重建本地 `release/` 产物（被 git/npm ignore，不进插件包）。0.5.1 及更早版本的历史资产保留在原 Release。
-- **仓库介绍**：GitHub About、根 README、包的 `description` 与中英 locale 同步为 0.6.0：默认 `ask`、托管输入快照校验、如实披露未冻结脚本；热更新保留工作区配方、运行产物和已发布产品。
-- **插件市场**：上游条目 `data/plugins/JY129279__dsh-generic-workflow.yml` 指向 `releases/latest/download/dsh-generic-workflow.tgz`；目录介绍与缓存可能稍后刷新。实际线上市场 Apply 仍未在本机实测，应在按市场管理的旧安装上验收。
-- **兼容性**：`engines.dsh: "^0.3.0-rc.2"`，0.5.1 在已安装 DSH Desktop `0.3.0-rc.2` 上验收过 `ctx.subagents.startActivation`、`inputActions.notify` 与 `conversation.input.dock`；0.6.0 仅做离线回归，未重新真机验收。`client.js` 是自包含浏览器模块，无新增运行时 npm 依赖；命令策略的用户可见默认已从 `allow` 改为 `ask`。
+- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。0.7.0 源码提交并推送到 `main`，创建标签 `v0.7.0` 与 GitHub Release；`package.json` 与 `src/config.js` 均为 0.7.0。npm registry 包未发布。
+- **更新包**：GitHub Release `v0.7.0` 已上传 `dsh-generic-workflow-0.7.0.tgz`、浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`；两 tgz 同字节。`npm run release:pack` 可重建本地 `release/` 产物（被 git/npm ignore，不进插件包）。0.6.0 及更早版本的历史资产保留在原 Release。
+- **仓库介绍**：GitHub About、根 README、包的 `description` 与中英 locale 同步为 0.7.0：默认 `ask`，运行控制台逐条人工审批，普通工具调用仍 fail closed；托管输入快照校验与未冻结脚本披露保留。
+- **插件市场**：上游条目 `data/plugins/JY129279__dsh-generic-workflow.yml` 指向 `releases/latest/download/dsh-generic-workflow.tgz`；0.7.0 作为最新正式 Release 供市场发现，目录介绍与缓存可能稍后刷新。实际线上市场 Apply 仍未在本机实测，应在按市场管理的旧安装上验收。
+- **兼容性**：`engines.dsh: "^0.3.0-rc.2"`，0.5.1 在已安装 DSH Desktop `0.3.0-rc.2` 上验收过 `ctx.subagents.startActivation`、`inputActions.notify` 与 `conversation.input.dock`；0.6.0 与 0.7.0 仅做离线回归，未重新真机验收。`client.js` 是自包含浏览器模块，无新增运行时 npm 依赖；命令策略默认保持 `ask`。
 
 ## License
 

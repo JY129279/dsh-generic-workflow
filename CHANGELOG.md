@@ -2,6 +2,24 @@
 
 本项目遵循语义化版本。日期以 Asia/Shanghai 为准。
 
+## [0.7.0] - 2026-12-27
+
+### Added
+
+- **运行控制台内的人工命令审批**：默认策略保持 `ask`，不改配方、不自动放行。点输入框上方的 `▶ 运行` 后，模型步骤之前的 `startRun` 和模型步骤之后的隔离 worker `submitRun` 都会传入交互回调；直接命令最终判定为 `ask` 时控制台自动展开审批区，显示步骤、策略原因和逐项转义、已脱敏的完整 argv，由用户选择 **批准一次** 或 **拒绝**。批准只对当前命令生效并以 `approved-once` 记账；`rememberApproved:false`，不写批准记忆、不改策略。拒绝记 `COMMAND_APPROVAL_REJECTED` 且绝不 spawn；`deny` 永不弹出审批。
+- Host API `POST /api/generic-workflow/ui/run/approval`（认证同源，仅接受 `{sessionId,approvalId,approved}`）。待批标识为每次等待新建的随机 256-bit 不透明 id，单次有效、绑定 live session、仅存 Host 内存，不写入 `ui-runs.json`/工作区/对话，与 `run` 进度分开返回。`GET …/run` 与 `GET …/run/status` 仅在有待批请求时返回脱敏 `approval` 投影。
+
+### Fixed
+
+- **取消等待中的审批不会补跑命令**：取消启动 controller 或 worker 会把待批 Promise 结算为拒绝并清除；迟到的 `submitRun` 结果不会覆盖 `cancelled` 投影，由取消触发的 `COMMAND_APPROVAL_REJECTED`/`ABORTED` 步骤在控制台标为已取消，真实命令错误仍保持失败。Host 重载/dispose 同样拒绝待批请求并取消所属启动/worker。
+- 模型步骤后的 `ask` 命令此前由 worker 调用 `submitRun` 时未传审批回调，只能失败；现在与启动阶段使用同一套逐命令人工审批。普通 `generic_workflow` 工具调用仍无界面回调，未获批准的 `ask` 继续如实返回 `COMMAND_APPROVAL_REQUIRED`。
+- 测试新增真实引擎前置/后置审批的批准、拒绝、取消、跨会话及重复决定拒绝、脱敏 argv、持久化不含待批能力；浏览器半端覆盖审批区、两个一次性按钮、提交中锁定和双语提示。文档与其他界面文案同步：不再把“运行按钮不带回调”当成永久边界。
+
+### Verified
+
+- `npm run check` 通过（35 个 JavaScript 模块语法、8 个 JSON、bundle manifest）；`npm test` **76 项通过 / 0 失败 / 0 跳过**；离线 demo 与 UTF-8 benchmark 通过。这是离线验证；0.7.0 未完成真实浏览器点击、真实模型端到端或正式渠道热更新验收。
+- 版本升至 `0.7.0`（`package.json`、`src/config.js`、版本断言、README、locale 与发布文档）；工具参数/schema、配方和运行状态格式不变。发布包包含两个同字节 tgz、`SHA256SUMS.txt` 与 `release-manifest.json`，通过 GitHub Release 的 `releases/latest/download/dsh-generic-workflow.tgz` 浮动资产进入既有市场更新路线；npm registry 包未发布。
+
 ## [0.6.0] - 2026-12-27
 
 ### Changed

@@ -251,7 +251,7 @@ test('run console starts a real recipe locally, hands only the paused step to an
   await assert.rejects(() => reloaded.start({ sessionId: 'session-run', workflow: 'progress', inputs: { title: 'Disposed' } }), { code: 'RUN_CONSOLE_DISPOSED' })
 })
 
-test('run console reports real failed steps without queueing the model, and ask policy still fails closed', async (t) => {
+test('run console reports real failed steps without queueing the model; default ask pauses for the Run-button approval channel', async (t) => {
   const workspace = await makeWorkspace(t, 'runner-fail-')
   const stateDir = await makeWorkspace(t, 'runner-fail-state-')
   await writeWorkflow(workspace, 'broken-command', {
@@ -262,8 +262,9 @@ test('run console reports real failed steps without queueing the model, and ask 
   })
   await writeWorkflow(workspace, 'needs-approval', {
     commandPolicy: { default: 'ask' },
+    inputs: { token: { type: 'string', secret: true }, marker: { type: 'string', required: true } },
     steps: [
-      { id: 'guarded', type: 'command', command: [process.execPath], args: ['-e', "require('node:fs').writeFileSync('should-not-exist.txt','x')"] },
+      { id: 'guarded', type: 'command', command: [process.execPath], args: ['-e', "require('node:fs').writeFileSync(process.argv[1],'approved')", '{{inputs.marker}}', '--label={{inputs.token}}', 'two words', '--flag=value'] },
       { id: 'think', type: 'agent', prompt: 'never reached' },
     ],
   })
@@ -282,13 +283,164 @@ test('run console reports real failed steps without queueing the model, and ask 
   assert.equal(host.activations.length, 0, 'failed local runs never start an agent child')
   assert.equal((await console.getStatus({ sessionId: 'session-fail' })).run.status, 'failed')
 
-  const denied = await console.start({ sessionId: 'session-fail', workflow: 'needs-approval', inputs: {} })
-  assert.equal(denied.run.status, 'failed')
-  assert.equal(denied.run.error.code, 'COMMAND_APPROVAL_REQUIRED')
-  assert.equal(denied.run.steps[0].status, 'failed')
+  const secret = 'TOP-SECRET-APPROVAL-ARGUMENT'
+  const approvedMarker = 'approved-once.txt'
+  let startSettled = false
+  const approving = console.start({ sessionId: 'session-fail', workflow: 'needs-approval', inputs: { marker: approvedMarker, token: secret } }).then((value) => {
+    startSettled = true
+    return value
+  })
+  await waitFor(async () => (await console.getState('session-fail')).approval !== null)
+  assert.equal(startSettled, false, 'the start request waits while the exact command is awaiting the human')
+  const waiting = await console.getState('session-fail')
+  const approval = waiting.approval
+  assert.match(approval.id, /^[a-f0-9]{64}$/)
+  assert.equal(approval.stepId, 'guarded')
+  assert.equal(approval.argv[0], process.execPath)
+  assert.ok(approval.argv.includes(approvedMarker))
+  assert.ok(approval.argv.includes('--label=[REDACTED]'), 'declared secrets are redacted in argv')
+  assert.ok(approval.argv.includes('two words'), 'argument boundaries are retained for review')
+  assert.ok(approval.argv.includes('--flag=value'))
+  assert.match(approval.policySource, /steps\.guarded\.policy|commandPolicy/)
+  assert.equal(JSON.stringify(waiting).includes(secret), false, 'the pending approval never returns a declared secret')
+  await assert.rejects(fs.access(path.join(workspace, approvedMarker)), { code: 'ENOENT' })
+  await assert.rejects(() => console.decideApproval({ sessionId: 'another-session', approvalId: approval.id, approved: true }), { code: 'APPROVAL_NOT_PENDING' })
+  await assert.rejects(() => console.decideApproval({ sessionId: 'session-fail', approvalId: approval.id, approved: 'yes' }), { code: 'INVALID_JSON' })
+  await assert.rejects(() => console.decideApproval({ sessionId: 'session-fail', approvalId: 'not-an-id', approved: true }), { code: 'APPROVAL_ID_INVALID' })
+  assert.equal((await console.getState('session-fail')).approval.id, approval.id, 'invalid or cross-session decisions do not consume or grant approval')
+  assert.equal(startSettled, false)
+  const decision = await console.decideApproval({ sessionId: 'session-fail', approvalId: approval.id, approved: true })
+  assert.deepEqual(decision, { ok: true, approvalId: approval.id, decision: 'approved' })
+  await assert.rejects(() => console.decideApproval({ sessionId: 'session-fail', approvalId: approval.id, approved: true }), { code: 'APPROVAL_NOT_PENDING' })
+  const approved = await approving
+  assert.equal(approved.ok, true)
+  assert.equal(approved.run.status, 'awaiting_agent')
+  assert.equal(approved.run.steps[0].status, 'completed')
+  assert.equal(await readText(workspace, approvedMarker), 'approved')
+  assert.equal((await console.getState('session-fail')).approval, null)
+  const approvedState = await inspectRun(workspace, approved.run.runId)
+  assert.equal(approvedState.steps[0].metrics.policyDecision, 'ask')
+  assert.equal(approvedState.steps[0].metrics.approval, 'approved-once')
+  const frozenRecipe = JSON.parse(await readText(workspace, `.generic-workflow/runs/${approved.run.runId}/workflow.json`))
+  assert.equal(frozenRecipe.commandPolicy.default, 'ask', 'approval grants one command, not a policy rewrite')
+  await assert.rejects(fs.access(path.join(workspace, '.generic-workflow', 'approvals')), { code: 'ENOENT' })
   assert.equal(agent.followups.length, 0)
-  assert.equal(host.activations.length, 0)
-  await assert.rejects(fs.access(path.join(workspace, 'should-not-exist.txt')), { code: 'ENOENT' })
+  await waitFor(() => host.activations.length === 1)
+  const persisted = await readText(stateDir, 'ui-runs.json')
+  assert.equal(persisted.includes(secret), false)
+  assert.equal(persisted.includes(approval.id), false, 'pending approval capabilities are never persisted')
+  assert.equal(persisted.includes('two words'), false)
+  await console.cancel({ sessionId: 'session-fail' })
+
+  // Rejecting the first command fails closed: nothing spawns and the agent is not reached.
+  const rejectedMarker = 'rejected.txt'
+  const rejecting = console.start({ sessionId: 'session-fail', workflow: 'needs-approval', inputs: { marker: rejectedMarker, token: secret } })
+  await waitFor(async () => (await console.getState('session-fail')).approval !== null)
+  const rejectRequest = (await console.getState('session-fail')).approval
+  assert.equal((await console.decideApproval({ sessionId: 'session-fail', approvalId: rejectRequest.id, approved: false })).decision, 'rejected')
+  const denied = await rejecting
+  assert.equal(denied.run.status, 'failed')
+  assert.equal(denied.run.error.code, 'COMMAND_APPROVAL_REJECTED')
+  assert.equal(denied.run.steps[0].status, 'failed')
+  assert.equal((await console.getState('session-fail')).approval, null)
+  await assert.rejects(fs.access(path.join(workspace, rejectedMarker)), { code: 'ENOENT' })
+  assert.equal(host.activations.length, 1, 'a rejected command never starts the agent worker')
+  assert.equal(agent.followups.length, 0)
+
+  // Cancelling while awaiting approval counts as denial and projects cancelled.
+  const cancelledMarker = 'cancelled-while-pending.txt'
+  const cancelling = console.start({ sessionId: 'session-fail', workflow: 'needs-approval', inputs: { marker: cancelledMarker, token: secret } })
+  await waitFor(async () => (await console.getState('session-fail')).approval !== null)
+  const cancelled = await console.cancel({ sessionId: 'session-fail' })
+  assert.equal(cancelled.ok, true)
+  assert.equal(cancelled.status, 'cancelling')
+  const cancelledStart = await cancelling
+  assert.equal(cancelledStart.run.status, 'cancelled')
+  assert.equal(cancelledStart.run.steps[0].status, 'cancelled')
+  assert.equal((await console.getState('session-fail')).approval, null)
+  await assert.rejects(fs.access(path.join(workspace, cancelledMarker)), { code: 'ENOENT' })
+  assert.equal(host.activations.length, 1)
+  assert.equal(agent.followups.length, 0)
+  console.dispose()
+})
+
+test('Run-button approval also covers ask commands after the isolated agent; approve, reject and cancel stay truthful', async (t) => {
+  const workspace = await makeWorkspace(t, 'runner-submit-approval-')
+  const stateDir = await makeWorkspace(t, 'runner-submit-approval-state-')
+  await writeWorkflow(workspace, 'after-agent', {
+    commandPolicy: { default: 'ask' },
+    inputs: { marker: { type: 'string', required: true } },
+    steps: [
+      { id: 'think', type: 'agent', prompt: 'Return a short answer.' },
+      { id: 'publish-local', type: 'command', command: [process.execPath], args: ['-e', "require('node:fs').writeFileSync(process.argv[1],'after-agent-approved')", '{{inputs.marker}}'] },
+    ],
+  })
+  const host = fakeHost(workspace)
+  const agent = host.add(host.agent('session-after', workspace))
+  const console = createRunConsole({ ctx: host.ctx, pluginConfig: {}, stateDir })
+  t.after(() => console.dispose())
+
+  // Approve a post-agent command: the child result was already submitted, but
+  // the ask command starts only after the explicit human decision.
+  const allowedMarker = 'after-approved.txt'
+  const started = await console.start({ sessionId: 'session-after', workflow: 'after-agent', inputs: { marker: allowedMarker } })
+  assert.equal(started.run.status, 'awaiting_agent')
+  await waitFor(() => host.activations.length === 1)
+  host.completeChild(0, 'The isolated answer.')
+  await waitFor(async () => (await console.getStatus({ sessionId: 'session-after', runId: started.run.runId })).approval !== null)
+  const active = await console.getStatus({ sessionId: 'session-after', runId: started.run.runId })
+  assert.equal(active.run.status, 'running')
+  assert.equal(active.run.workerStatus, 'running')
+  assert.equal(active.approval.stepId, 'publish-local')
+  assert.ok(active.approval.argv.includes(allowedMarker))
+  assert.equal(active.run.outputs.finalFiles.length, 0)
+  await assert.rejects(fs.access(path.join(workspace, allowedMarker)), { code: 'ENOENT' })
+  await console.decideApproval({ sessionId: 'session-after', approvalId: active.approval.id, approved: true })
+  await waitFor(async () => (await console.getStatus({ sessionId: 'session-after', runId: started.run.runId })).run.status === 'completed')
+  assert.equal(await readText(workspace, allowedMarker), 'after-agent-approved')
+  const allowedState = await inspectRun(workspace, started.run.runId)
+  assert.equal(allowedState.steps[1].metrics.policyDecision, 'ask')
+  assert.equal(allowedState.steps[1].metrics.approval, 'approved-once')
+  assert.equal(agent.followups.length, 0)
+
+  // Reject the same post-agent command in a new run: durable run fails with
+  // the engine's real code and that second marker is never created.
+  const rejectedMarker = 'after-rejected.txt'
+  const second = await console.start({ sessionId: 'session-after', workflow: 'after-agent', inputs: { marker: rejectedMarker } })
+  await waitFor(() => host.activations.length === 2)
+  host.completeChild(1, 'Another isolated answer.')
+  await waitFor(async () => (await console.getStatus({ sessionId: 'session-after', runId: second.run.runId })).approval !== null)
+  const rejectedRequest = (await console.getStatus({ sessionId: 'session-after', runId: second.run.runId })).approval
+  await console.decideApproval({ sessionId: 'session-after', approvalId: rejectedRequest.id, approved: false })
+  await waitFor(async () => (await console.getStatus({ sessionId: 'session-after', runId: second.run.runId })).run.status === 'failed')
+  const rejected = (await console.getStatus({ sessionId: 'session-after', runId: second.run.runId })).run
+  assert.equal(rejected.error.code, 'COMMAND_APPROVAL_REJECTED')
+  assert.equal(rejected.steps[1].status, 'failed')
+  assert.equal(rejected.approval, undefined)
+  await assert.rejects(fs.access(path.join(workspace, rejectedMarker)), { code: 'ENOENT' })
+
+  // Cancelling a pending post-agent approval must stay cancelled even after
+  // submitRun resolves with the engine's failed step a moment later.
+  const cancelledMarker = 'after-cancelled.txt'
+  const third = await console.start({ sessionId: 'session-after', workflow: 'after-agent', inputs: { marker: cancelledMarker } })
+  await waitFor(() => host.activations.length === 3)
+  host.completeChild(2, 'Third isolated answer.')
+  await waitFor(async () => (await console.getStatus({ sessionId: 'session-after', runId: third.run.runId })).approval !== null)
+  const cancelled = await console.cancel({ sessionId: 'session-after', runId: third.run.runId })
+  assert.equal(cancelled.run.status, 'cancelled')
+  assert.equal(cancelled.run.steps[1].status, 'cancelled')
+  await waitFor(async () => (await inspectRun(workspace, third.run.runId)).status === 'failed')
+  const stillCancelled = await console.getStatus({ sessionId: 'session-after', runId: third.run.runId })
+  assert.equal(stillCancelled.run.status, 'cancelled', 'late submit completion does not overwrite the user cancellation')
+  assert.equal(stillCancelled.run.workerStatus, 'cancelled')
+  assert.equal(stillCancelled.run.error.code, 'RUN_CANCELLED')
+  assert.equal(stillCancelled.approval, null)
+  await assert.rejects(fs.access(path.join(workspace, cancelledMarker)), { code: 'ENOENT' })
+  const thirdState = await inspectRun(workspace, third.run.runId)
+  assert.equal(thirdState.steps[1].status, 'failed')
+  assert.equal(thirdState.steps[1].error.code, 'COMMAND_APPROVAL_REJECTED', 'the engine never records an approval that was not granted')
+  assert.equal(host.activations.length, 3)
+  assert.equal(agent.followups.length, 0)
 })
 
 test('cancel aborts only the isolated worker, projects a real cancelled state and allows a fresh run without touching the main agent', async (t) => {

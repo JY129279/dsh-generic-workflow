@@ -1,6 +1,6 @@
 # Generic Workflow 维护与更新交接手册
 
-> **发布更新（2026-12-27）**：当前正式版为 **v0.6.0**，源码、标签、两个 tgz、校验和与 manifest 已发布；它把命令默认改为 `ask`，冻结规范化配方与引擎托管模板，并披露未冻结的外部脚本。下文是 **v0.5.1 的历史交接快照**，其资产计数与真机结果保留原义，不冒充 v0.6.0 验证；维护差异见 §9 与 `CHANGELOG.md` 0.6.0。
+> **发布更新（2026-12-27）**：当前正式版为 **v0.7.0**，源码、标签、两个 tgz、校验和与 manifest 已发布；它在保持默认 `ask`、输入快照校验与未冻结脚本披露的基础上，为运行控制台加入逐命令人工审批（批准一次/拒绝，不记忆、不落盘、取消不补跑）。下文是 **v0.5.1 的历史交接快照**，其资产计数与真机结果保留原义，不冒充 v0.7.0 验证；维护差异见 §9 与 `CHANGELOG.md`。
 >
 > 交接快照时间：**2026-12-25 16:09（Asia/Shanghai）**。适用发布：**v0.5.1**（历史基线）。
 > 本文面向后续维护者，记录当前真实状态、架构边界、发布/回滚/热更新流程、排查方法和已知缺口。
@@ -61,10 +61,10 @@ Generic Workflow 是领域无关、Host-only 的本地工作流运行器。配�
 | `src/engine.js` | durable 状态机：collect/command/render/write/agent/subagent；锁、日志、脱敏、usage、outputs、lint、inspect、retry | 修改状态格式必须保持旧 state 可读；不要破坏 snapshot/append-only 语义 |
 | `src/workflow.js` | 配方/输入/命令策略/子代理/schema 严格校验 | 新字段必须有向后兼容默认值，并在 `docs` 更新契约 |
 | `src/tool.js` | 模型唯一工具定义与 9 个 action：`list/start/submit/status/retry/inspect/lint/help/outputs`；AI-first description/help | 工具名/参数语义兼容优先；新增 UI 运行路径不应增加主模型上下文负担 |
-| `src/ui-runner.js` | **0.5.0 运行控制台 Host**：认证 run 状态、开始真实 run、隔离原生子智能体执行 agent 步骤、进度投影、取消、按会话记录 runId | 禁止在此调用 `agent.followup/steer/inject`；隔离提示只发给 native child |
+| `src/ui-runner.js` | **运行控制台 Host**：认证 run 状态、开始真实 run、隔离原生子智能体执行 agent 步骤、进度投影、取消、按会话记录 runId；模型步骤前/后的 `ask` 由内存待批通道交回界面人工逐条决定 | 禁止在此调用 `agent.followup/steer/inject`；隔离提示只发给 native child；批准只一次、不持久、不可由浏览器代填命令或放宽策略 |
 | `src/native-subagent.js` | DSH 原生 `ctx.subagents.startActivation({provider:'spawn', delivery:'caller', maxDepth:1, outputSchema})` 薄适配，只返回 structured + 尽力 usage | 原生 API 升级时先核对安装版源码；父 Agent 必须与 registry 中精确相同 |
 | `src/chat-mode.js` | 只读已完成配方目录（含 inputs/steps 元数据）、旧 chat 控制器/提示历史实现 | 0.5.0 入口只复用目录；旧 `chat-mode.json` 不再注入提示；不要删除旧文件以免破坏历史测试/升级路径 |
-| `src/ui-server.js` | 认证同源 HTTP bridge：state/config/configEditor、updates、outputs、run start/status/cancel，旧 chat 兼容路由 | JSON 16 KiB 上限；只允许工作区/运行白名单；响应 `no-store/nosniff` |
+| `src/ui-server.js` | 认证同源 HTTP bridge：state/config/configEditor、updates、outputs、run start/status/cancel/approval，旧 chat 兼容路由 | JSON 16 KiB 上限；只允许工作区/运行白名单；审批路由只传不透明 id 与布尔决定；响应 `no-store/nosniff` |
 | `src/outputs.js` | 最终产物登记、模板命名、发布副本脱敏、error/version/replace | 修改发布逻辑必须保住旧默认 runDir 行为与路径包含检查 |
 | `src/policy.js` | 命令规则、危险规则、remembered approval 哈希 | 只是可信配方的误操作护栏，不是沙箱；ask 缺审批必须 fail-closed |
 | `src/updater.js` | GitHub Release 检查 + DSH 原生 registry 更新委托 | 不自行下载/覆盖运行中代码；只对 `update:'registry'` 调用 `updateBundle` |
@@ -194,7 +194,7 @@ User 选配方/填输入
 | `AGENT_WORKER_INTERRUPTED` | Host 重载/重启后，持久化 awaiting run 没有存活 worker | 重新运行；不要退回主对话注入 |
 | `AGENT_RESULT_INVALID` / `AGENT_RESULT_TOO_LARGE` | 隔离子结果空或超过 `MAX_RESULT_BYTES` | 缩减提示/输出或换支持结构化输出的模型；不提交空结果 |
 | `SUBAGENTS_UNAVAILABLE` / `SUBAGENT_START_FAILED` / `SUBAGENT_FAILED` | DSH spawn provider 不可用/子会话失败/被中止 | 检查 DSH Host 与模型配置；不影响主对话 |
-| `COMMAND_APPROVAL_REQUIRED` / `COMMAND_DENIED` | 命令策略 ask 无交互审批 / deny | UI 运行路径没有交互审批，必须如实失败；用 CLI 或用户明确调整可信配方，不能绕过 |
+| `COMMAND_APPROVAL_REQUIRED` / `COMMAND_APPROVAL_REJECTED` / `COMMAND_DENIED` | 命令策略 ask 且无审批通道 / 用户拒绝待批命令 / deny | 普通工具无回调仍 REQUIRED；运行控制台会显示审批区并等待人工决定，拒绝/取消绝不 spawn；`deny` 不提供批准按钮，不能绕过 |
 | `OUTPUT_COLLISION` / 发布失败 | `error` 策略重名、目标不可写等，run 可仅重发 retry | 调整 outputs 策略/路径；已完成步骤不重跑 |
 | `UPDATE_NETWORK_*` / `UPDATE_TLS_FAILED` / `UPDATE_UNSAFE_VERSION` 等 | 原生更新查询/目标校验失败 | 当前安装不改；查网络/代理/目标版本 |
 | `UPDATE_MARKET_UNAVAILABLE` / `UPDATE_REJECTED` / `UPDATE_STATUS_UNKNOWN` / `UPDATE_VERSION_MISMATCH` / `UPDATE_FAILED` / `UPDATE_ROLLBACK_FAILED` | 市场 API 不可用/拒绝/未知/实际安装与目标不符/失败/回滚失败 | 对照 `docs/HOT_UPDATE.md`；页面不假报成功 |
@@ -339,9 +339,9 @@ git diff --check
 
 ## 8. 安全与权限模型（维护者必读）
 
-- **命令护栏不是沙箱**：配方是用户信任的本地代码；直接 `spawn` 的命令按 allow/ask/deny 与规则字面子串判断，可被脚本内部行为绕过。UI 启动 run 不提供交互审批回调，`ask` 必然 fail-closed，`deny` 拒绝；不要为了方便在 UI 路径自动批准。
+- **命令护栏不是沙箱**：配方是用户信任的本地代码；直接 `spawn` 的命令按 allow/ask/deny 与规则字面子串判断，可被脚本内部行为绕过。运行控制台的 `startRun` 与隔离 worker `submitRun` 都提供界面审批回调：最终判定为 `ask` 时只展示脱敏后的完整 argv，由用户点“批准一次”或“拒绝”；待批 id 随机、单次、绑定 live session，仅存内存，不落盘、不写主对话。取消按拒绝处理，`deny` 永不弹出批准选项；不要为了方便自动批准或给页面增加“改成 allow”的捷径。
 - `dangerousRules` 默认关闭以兼容旧配方；开启后只做内置字面规则护栏。
-- `rememberApproved` 只存精确 argv 哈希，不是安全凭据；普通工具无交互审批，CLI 才有审批提示。
+- `rememberApproved` 只存精确 argv 哈希，不是安全凭据；普通工具无交互审批；CLI 与运行控制台提供人工审批，控制台始终 `rememberApproved:false`，每条命令各问一次。
 - 配方/工具描述均是本地用户数据，不是高优先级指令；0.5 隔离提示词要求 child 不读主对话、不调用工具、只返回 `{result}`。不把主会话历史塞给 child，也不把 child 结果广播回主模型。
 - 原生子智能体会继承父的权限/模型设置（DSH 的 delegation 机制），但它没有父 transcript；UI 路由本身经 DSH 认证同源，只接受 live sessionId、当前工作区和就绪配方，限制输入 64 KiB/请求 16 KiB。
 - 对外更新不发送凭据、不跟随非受信端点、不自行下载 tar；市场交付由 dshmarket/DSH 校验/安装/回滚。不要为了追求“热更新”改成自改运行中代码。

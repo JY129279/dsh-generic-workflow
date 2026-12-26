@@ -1,6 +1,8 @@
-# 工作流运行控制台（0.5.0 引入，0.5.1 修复稳定）
+# 工作流运行控制台（0.5.0 引入，0.5.1 修复稳定，0.7.0 加入按钮内审批）
 
 0.5.0 把 0.4.0 输入框工具行里的小开关，升级为**输入框卡片上方的一条运行控制台**。运行操作使用明确的 **▶ 运行按钮**，旁边提供 **■ 取消按钮**；它不再只是给主对话加一段路由提示，而是可以真正选择、启动、取消已完成配方，实时显示步骤和进度，并在完成时直接向用户提示和展示产品。**0.5.1** 修复了直接原生隔离子会话的深度参数（`maxDepth:1`，按绝对深度计数；深度 2 的递归仍被拒绝），并让 worker 启动失败或宿主重载中断时的活动步骤如实变为 `failed`、写入固定耗时，只按已完成步骤计进度。
+
+**0.7.0：运行按钮内的逐命令人工审批。** 默认 `ask` 不再意味着按钮只能失败：按钮路径为模型步骤前后的命令都注入交互回调，遇到未获批准的 `ask` 会停住并在控制台显示审批区，由用户亲自选择“批准一次”或“拒绝”。普通 `generic_workflow` 工具调用仍无此回调，继续以 `COMMAND_APPROVAL_REQUIRED` fail closed。
 
 ## 界面与交互
 
@@ -11,6 +13,7 @@
   - **▶ 运行是普通按钮**（`<button type="button">`，带 `aria-label`/`title`），不再是开关/滑块。空闲时点击即开始运行所选配方；运行时按钮禁用。完成后文案为“再次运行”，失败或取消后为“重新运行”。
   - **■ 取消按钮**始终在运行按钮旁；空闲/完成时禁用置灰，启动中或运行中可用。点击后变为“取消中…”，并调用 `POST /api/generic-workflow/ui/run/cancel`。取消只中止该工作流自己的启动 controller / 隔离子智能体，不触碰主智能体或主对话。
   - `▾` 可固定/收起详情；鼠标移入整条控制台或聚焦任意输入框时详情展开并保持可编辑，移出后若未固定则收起。
+- **人工审批区**：`ask` 的直接命令到达 spawn 边界时，运行仍保持活动，控制台自动展开并用警示色显示“需要你的批准”、步骤 id、一行摘要、策略来源与原因，以及逐项转义的完整 argv（如 `"C:\Program Files\node.exe" "-e" "two words"`），参数边界和含空格的值不会糊在一起。已声明的 secret 及常见凭证形状由引擎既有脱敏替换为 `[REDACTED]`；待批内容不写入运行记录、状态文件或主对话。两个按钮是 **批准一次** 与 **拒绝**，没有“始终允许”或“改成 allow”快捷项。提交决定时两个按钮一起锁定；批准后审批区消失、命令继续执行，拒绝后审批区消失、该步骤以 `COMMAND_APPROVAL_REJECTED` 失败并显示真实错误。每条 `ask` 命令各问一次，每次运行/重试都不继承上次批准。
 - **悬停/展开详情**：显示所选配方描述、真正的输入表单和全部步骤（序号、id、type、状态）。
   - 输入按配方声明的类型转换：`string`、`number`、`integer`、`boolean`；`secret` 使用密码输入框且不回显。
   - 必填项为空会在前端提示具体字段，不发送启动请求；非法数字/整数/布尔值也在前端拦截，后端引擎仍再校验一遍。
@@ -42,12 +45,20 @@
 ## 点击运行后发生什么
 
 1. 浏览器调用插件自己的认证同源路由 `POST /api/generic-workflow/ui/run/start`，只带 `sessionId`、所选 `workflow` 与已校验类型的 `inputs`。
-2. Host `createRunConsole` 解析当前 live 会话的工作目录，确认配方仍在本次“已完成”目录中，**直接调用与工具相同的 durable engine `startRun`**。本地步骤（collect/command/render/write 等）立即真实执行；`ask` 没有交互审批回调仍然 fail-closed，`deny` 仍然拒绝，绝不放宽策略。
+2. Host `createRunConsole` 解析当前 live 会话的工作目录，确认配方仍在本次“已完成”目录中，**直接调用与工具相同的 durable engine `startRun`**，并注入绑定本会话、本次启动 controller 的 `approve` 回调。本地步骤（collect/render/write 等）按序执行；`allow` 直接执行，`deny` 仍在到达审批前拒绝。直接 `command` 的最终策略为 `ask` 时，`startRun` 在创建待批请求后等待；此时不 spawn，浏览器轮询 `GET …/run?sessionId=…` 看到 `approval` 后显示审批区。
 3. `startRun` 暂停在唯一的 `agent` 步骤时，Host 启动一个**独立的 DSH 原生隔离子智能体**：
    - `ctx.subagents.startActivation({provider:'spawn', parent:当前会话 agent, delivery:'caller', maxDepth:1, outputSchema:{result:string}, prompt:隔离提示+该步骤的真实受限提示})`；
    - 新子会话、不继承主对话历史；只处理这一工作流步骤；不能递归委托；没有主对话完成通知；
-   - 子智能体只返回结构化 `{result: string}`；Host 再校验非空与 `MAX_RESULT_BYTES`，然后调用同一个 `submitRun({workspace,runId,result})`，后续本地步骤与发布继续执行。
+   - 子智能体只返回结构化 `{result: string}`；Host 再校验非空与 `MAX_RESULT_BYTES`，然后调用同一个 `submitRun({workspace,runId,result})`，后续本地步骤与发布继续执行。`submitRun` 同样携带本隔离 worker 的审批回调，所以**模型步骤之后的 `ask` 命令也会停下等待界面决定**；`GET …/run/status?sessionId=…&runId=…` 返回当前 `approval`，650ms 轮询照常展示活动步骤。
 4. UI 的 650ms 轮询读取同一 run 的真实状态；完成事件来自 durable state，不依赖模型在对话里自报。
+
+### 审批决定如何生效
+
+- `POST /api/generic-workflow/ui/run/approval` 只接受 `{sessionId, approvalId, approved: true|false}`。`approvalId` 是 Host 为这一次等待随机生成的 256-bit 不透明标识，单次有效并绑定 live `sessionId`；浏览器只提交“对哪个待批请求作什么决定”，不提交命令、可执行文件、策略或任意放宽选项。跨会话、过期或重复的决定返回 `APPROVAL_NOT_PENDING`，不会生效；畸形 id/非布尔决定直接被拒绝。
+- 引擎产生待批请求时已经完成模板渲染和策略判定，Host 只暂存并展示引擎传入的脱敏 `executable`、`args`、策略来源/原因，不重新解释命令。用户在界面选择 **批准一次** 才以 `true` 结算该 Promise，循环中下一条 `ask` 仍需再次批准；选择 **拒绝** 以 `false` 结算，引擎记 `COMMAND_APPROVAL_REJECTED` 且绝不调用 `runProcess`。运行控制台始终以 `rememberApproved:false` 调用引擎，不写 `.generic-workflow/approvals`。
+- 等待期间点 **取消**：启动中取消 `startController`，模型步骤后取消隔离 worker controller；abort 监听器把待批 Promise 结算为拒绝并立即清除内存记录，因此命令不会在取消后补跑。若引擎已因拒绝/中止写下失败步骤，控制台对由取消触发的 `COMMAND_APPROVAL_REJECTED`/`ABORTED` 仍如实投影为 `cancelled`，且迟到的 `submitRun` 结果不会覆盖用户取消。真实命令错误不会被伪装成取消。
+- 待批请求和决定不写入 `ui-runs.json`，Host 重载/dispose 会结算为拒绝并取消所属启动/worker；不会自动批准或在重启后恢复成待批准。已声明的 secret 只以 `[REDACTED]` 出现在审批响应；原始 argv 仅由引擎用于真实 spawn 和精确调用指纹，不进入控制台投影。
+- `deny` 永远先于人工审批生效；需要人工确认的只有最终判定为 `ask` 且尚未命中会话批准记忆的命令。该界面审批不是命令沙箱，也不能限制脚本内部行为。
 
 ### 为什么不向主智能体发消息
 
@@ -95,16 +106,17 @@
 
 ## Host API 与持久化
 
-- `GET /api/generic-workflow/ui/run?sessionId=…`：返回 `{visible, workflows:[{name,description,inputs,steps}], run}`。`run` 来自按会话保存的最后 runId + durable engine state。
+- `GET /api/generic-workflow/ui/run?sessionId=…`：返回 `{visible, workflows:[{name,description,inputs,steps}], run, approval}`。`run` 来自按会话保存的最后 runId + durable engine state；`approval` 为 `null` 或当前待批的 `{id,stepId,command,argv,policySource,reason,createdAt}`，仅存在于 Host 内存。
 - `POST /api/generic-workflow/ui/run/start`：仅接受对象 `{sessionId,workflow,inputs?}`；固定 JSON 大小上限；非法会话/配方/输入返回明确错误码。活动 run 或正在启动时返回 `RUN_IN_PROGRESS` / `RUN_START_IN_PROGRESS`，不会并发创建重复 run。
-- `GET /api/generic-workflow/ui/run/status?sessionId=…&runId=…`：返回该会话登记的 run 进度；不读取任意路径。
+- `GET /api/generic-workflow/ui/run/status?sessionId=…&runId=…`：返回该会话登记的 run 进度及同一 `approval` 待批投影；不读取任意路径。
 - `POST /api/generic-workflow/ui/run/cancel`：只接受 `{sessionId,runId?}`。启动中的本地步骤通过该次启动的 AbortController 取消；等待/运行隔离子智能体时只 abort 对应 native activation。取消不会向主 agent 发任何消息，也不会取消主对话回合；对已终态 run 是安全的 no-op。
+- `POST /api/generic-workflow/ui/run/approval`：只接受 `{sessionId,approvalId,approved}`；对 Host 当前那一个待批调用批准一次或拒绝。请求体沿用 16 KiB 上限、认证同源路由与 `no-store/nosniff` 响应头。
 - `$DSH_HOME/generic-workflow/ui-runs.json` 只保存 `{version,plugin,sessions:{sessionId:{runId,workflow,startedAt}}}`，不保存输入、secret、提示或产品内容。热更新后新实例读回 runId 并继续投影完成状态；运行中的隔离子 worker 若因 Host 重载被中止，run 明确标为 `AGENT_WORKER_INTERRUPTED`，不静默伪造成功。
 - 0.4.0 的 `chat-mode.json`/旧 chat 路由不再由入口启用，也不会自动注入旧提示。
 
 ## 边界与真机验收记录
 
-- 自动测试覆盖真实 `startRun` + fake native activation 的完成/取消/失败投影，并模拟安装版 `DEPTH_EXCEEDED` 约束；0.5.1 共 72 项通过。fake 用于分支回归，真实 DSH Host 集成由下方 live 验收单独证明。
+- 自动测试覆盖真实 `startRun` + fake native activation 的完成/取消/失败投影，并模拟安装版 `DEPTH_EXCEEDED` 约束。0.7.0 共 **76 项通过**；其中 `test/ui-runner.test.mjs` 覆盖模型步骤前/后待批、脱敏 argv、跨会话/重复/非法决定、批准一次、拒绝、取消与迟到提交、无记忆及不落盘；`test/ui-update.test.mjs` 覆盖新增认证路由与内联审批区。fake 用于分支回归，真实 DSH Host/浏览器点击验收需单独记录，不能由这些离线测试冒充。
 - 2026-12-25 在 DSH Desktop 0.3.0-rc.2 的独立测试会话中完成真机验收。首次运行暴露了 `maxDepth:0` 与 DSH 绝对深度语义不符，真实子会话启动被 `DEPTH_EXCEEDED` 拒绝；修为 `maxDepth:1` 后，真实模型子会话成功完成 4/4 步、100%，控制台展示绿色完成 toast 与登记产品 `digest.md`，另观察到原生悬停 `title`、输入字段和失败红色错误。
 - 并发隔离验收：主智能体回合运行期间再次点击运行，主回合 07:54:32.992Z–07:55:00.217Z 与隔离子会话 07:54:46.220Z–07:54:55.696Z 重叠；子会话独立完成并登记产品，主会话仅保留自己的提示、计时工具调用与回复，没有工作流提示、子代理输出或产品正文进入模型消息。DSH 自身会把子会话登记为 `subagent/catalog` 事件。
 - 取消按钮、输入前端校验、内部工具调用失败和真实线上 dshmarket Apply/回滚仍主要由自动测试/源码核对覆盖；上述真实模型点击验收不等同于对每个分支都做了真机操作。

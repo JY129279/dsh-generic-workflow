@@ -314,7 +314,7 @@ test('UI bridge: state -> validate/save via configEditor -> persisted config rea
     },
   }
   // Exercise the real 0.3.0 → 0.4.0 upgrade handshake even though this checkout is 0.4.0.
-  assert.equal(PLUGIN_VERSION, '0.6.0')
+  assert.equal(PLUGIN_VERSION, '0.7.0')
   const bridge = createUiBridge({ ctx, config: {}, fetchImpl, currentVersion: '0.3.0' })
   const initial = await bridge.getState()
   assert.equal(initial.ok, true)
@@ -415,6 +415,11 @@ test('registered authenticated routes expose only the scoped operations includin
       runCalls.push(['cancel', sessionId, runId])
       return { ok: true, status: 'cancelling', target: 'run', run: { ...sampleProgress, status: 'cancelled', workerStatus: 'cancelled', percent: 33, activeStepId: null } }
     },
+    async decideApproval({ sessionId, approvalId, approved }) {
+      runCalls.push(['approval', sessionId, approvalId, approved])
+      if (approved !== true && approved !== false) return { ok: false, status: 'error', error: { code: 'INVALID_JSON', message: 'approved must be true or false' } }
+      return { ok: true, approvalId, decision: approved ? 'approved' : 'rejected' }
+    },
   }
   const dispose = registerUiRoutes(uiCtx, { ctx, config: {}, fetchImpl, currentVersion: '0.3.0', chat, runs })
   assert.equal(effects, 1)
@@ -433,6 +438,7 @@ test('registered authenticated routes expose only the scoped operations includin
   assert.deepEqual(byPath[UI_ROUTES.runStart].methods, ['POST'])
   assert.deepEqual(byPath[UI_ROUTES.runStatus].methods, ['GET'])
   assert.deepEqual(byPath[UI_ROUTES.runCancel].methods, ['POST'])
+  assert.deepEqual(byPath[UI_ROUTES.runApproval].methods, ['POST'])
 
   const getResponse = await byPath[UI_ROUTES.state].fetch(new Request(`http://127.0.0.1${UI_ROUTES.state}`))
   assert.equal(getResponse.status, 200)
@@ -505,8 +511,20 @@ test('registered authenticated routes expose only the scoped operations includin
   const badCancel = await byPath[UI_ROUTES.runCancel].fetch(new Request(`http://127.0.0.1${UI_ROUTES.runCancel}`, { method: 'POST', body: '[]' }))
   assert.equal(badCancel.status, 400)
   assert.equal((await badCancel.json()).error.code, 'INVALID_JSON')
+  const approvalRoute = (body) => byPath[UI_ROUTES.runApproval].fetch(new Request(`http://127.0.0.1${UI_ROUTES.runApproval}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
+  const approved = await (await approvalRoute({ sessionId: 'session-1', approvalId: 'a'.repeat(64), approved: true })).json()
+  assert.deepEqual(approved, { ok: true, approvalId: 'a'.repeat(64), decision: 'approved' })
+  assert.deepEqual(runCalls.at(-1), ['approval', 'session-1', 'a'.repeat(64), true])
+  const rejected = await (await approvalRoute({ sessionId: 'session-1', approvalId: 'b'.repeat(64), approved: false })).json()
+  assert.equal(rejected.decision, 'rejected')
+  const invalidDecision = await (await approvalRoute({ sessionId: 'session-1', approvalId: 'a'.repeat(64), approved: 'yes' })).json()
+  assert.equal(invalidDecision.ok, false)
+  assert.equal(invalidDecision.error.code, 'INVALID_JSON')
+  const badApproval = await byPath[UI_ROUTES.runApproval].fetch(new Request(`http://127.0.0.1${UI_ROUTES.runApproval}`, { method: 'POST', body: '[]' }))
+  assert.equal(badApproval.status, 400)
+  assert.equal((await badApproval.json()).error.code, 'INVALID_JSON')
   await dispose()
-  assert.equal(disposed, 12, 'all twelve routes dispose with the plugin effect')
+  assert.equal(disposed, 13, 'all thirteen routes dispose with the plugin effect')
 })
 
 test('browser Client module is a self-contained DSH lazy factory with real slot registration, bilingual copy and theme-token-only styling', async () => {
@@ -578,6 +596,43 @@ test('browser Client module is a self-contained DSH lazy factory with real slot 
   assert.equal(internals.draftProblem({ ...base, outputs: { ...base.outputs, root: 'published', template: '{{unknown}}' } }, tr), 'validationOutputsTemplate')
   assert.equal(internals.draftProblem({ ...base, outputs: { ...base.outputs, enabled: true, root: 'published', template: '{{workflow}}/{{date}}/{{runId}}', overwrite: 'version' } }, tr), null)
   assert.equal(internals.API, '/api/generic-workflow/ui')
+  // Run-button human approval: exact argv is shown with quoted boundaries,
+  // and the one-shot decision buttons are inline (no allow-policy shortcut).
+  const argvText = internals.formatApprovalArgv({ argv: ['C:\\Program Files\\node.exe', '-e', 'two words', 'say "hi"', '--label=[REDACTED]'] })
+  assert.equal(argvText, '"C:\\\\Program Files\\\\node.exe" "-e" "two words" "say \\"hi\\"" "--label=[REDACTED]"')
+  assert.equal(internals.formatApprovalArgv({ command: 'summary fallback', argv: [] }), 'summary fallback')
+  const pendingApproval = { id: 'c'.repeat(64), stepId: 'publish-local', command: 'node ... --label=[REDACTED]', argv: ['node.exe', '-e', 'two words', '--label=[REDACTED]'], policySource: 'steps.publish-local.policy', reason: 'step policy is ask' }
+  const approvalPanel = internals.RunDockPanel({
+    tr, selected: { name: 'digest', description: 'test', inputs: [], steps: [] }, run: null, active: false, busy: true,
+    formValues: {}, onField() {}, onPin() {}, error: null, warning: null, approval: pendingApproval, approvalActing: false, onApprove() {}, onReject() {},
+  })
+  const flatten = (node) => Array.isArray(node) ? node.flatMap(flatten) : (node && typeof node === 'object' ? [node, ...flatten(node.children ?? [])] : [])
+  const approvalNodes = flatten(approvalPanel)
+  const approvalBox = approvalNodes.find(node => node.props?.['data-generic-workflow-approval'] === 'pending')
+  assert.ok(approvalBox, 'pending approval is rendered as an inline alert dialog')
+  assert.equal(approvalBox.props.role, 'alertdialog')
+  const approvalButtons = approvalNodes.filter(node => node.type === 'button' && node.props?.['data-generic-workflow-approval-button'])
+  assert.deepEqual(approvalButtons.map(node => node.props['data-generic-workflow-approval-button']), ['approve', 'reject'])
+  assert.ok(approvalButtons.every(node => node.props.disabled === false && typeof node.props.onClick === 'function'))
+  assert.match(JSON.stringify(approvalBox), /\(\\"two words\\"\)|\\"two words\\"/)
+  assert.ok(JSON.stringify(approvalBox).includes('runApprovalOnce'))
+  assert.ok(JSON.stringify(approvalBox).includes('runApprovalScope'))
+  const submittingPanel = internals.RunDockPanel({
+    tr, selected: { name: 'digest', description: 'test', inputs: [], steps: [] }, run: null, active: false, busy: true,
+    formValues: {}, onField() {}, onPin() {}, error: null, warning: null, approval: pendingApproval, approvalActing: true, onApprove() {}, onReject() {},
+  })
+  const busyButtons = flatten(submittingPanel).filter(node => node.props?.['data-generic-workflow-approval-button'])
+  assert.ok(busyButtons.every(node => node.props.disabled === true), 'both decisions lock while one is being submitted')
+  assert.match(JSON.stringify(flatten(submittingPanel).find(node => node.props?.['data-generic-workflow-approval'])), /runApprovalActing/)
+  const noApprovalPanel = internals.RunDockPanel({
+    tr, selected: { name: 'digest', description: 'test', inputs: [], steps: [] }, run: null, active: false, busy: false,
+    formValues: {}, onField() {}, onPin() {}, error: null, warning: null, approval: null, approvalActing: false, onApprove() {}, onReject() {},
+  })
+  assert.ok(!flatten(noApprovalPanel).some(node => node.props?.['data-generic-workflow-approval']))
+  assert.ok(dictionaries[0].zh.askHint.includes('“运行”按钮'))
+  assert.ok(dictionaries[0].zh.runApprovalOnce.includes('批准一次'))
+  assert.ok(dictionaries[0].en.askHint.includes('Run button'))
+  assert.ok(code.includes("api('/run/approval'"))
   // Theme discipline: declarations may use only DSH alias tokens, no raw hex/rgb/hsl colors or third-party UI imports.
   assert.ok(code.includes('var(--dsw-alias-'))
   assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(code), 'no literal hex palette in client')

@@ -22,6 +22,7 @@ export const UI_ROUTES = Object.freeze({
   runStart: `${UI_API_BASE}/run/start`,
   runStatus: `${UI_API_BASE}/run/status`,
   runCancel: `${UI_API_BASE}/run/cancel`,
+  runApproval: `${UI_API_BASE}/run/approval`,
 })
 const MAX_JSON_BYTES = 16 * 1024
 
@@ -219,6 +220,17 @@ export function createUiBridge({ ctx, config, chat = null, runs = null, fetchImp
         return errorPayload(error)
       }
     },
+    /** One-shot human decision for a Host-held pending command; never accepts a command or policy from the browser. */
+    async decideUiRunApproval({ sessionId, approvalId, approved } = {}) {
+      try {
+        if (!runs || typeof runs.decideApproval !== 'function') {
+          return { ok: false, status: 'error', error: { code: 'RUN_CONSOLE_UNAVAILABLE', message: 'the workflow run console is unavailable in this plugin composition' } }
+        }
+        return await runs.decideApproval({ sessionId, approvalId, approved })
+      } catch (error) {
+        return errorPayload(error)
+      }
+    },
   }
 }
 
@@ -307,6 +319,13 @@ export function registerUiRoutes(uiCtx, { ctx, config, chat, runs, fetchImpl, cu
           return json({ ok: false, status: 'error', error: { code: 'INVALID_JSON', message: 'request body must be {"sessionId":"...","runId":"..."}' } }, 400)
         }
         return json(await bridge.cancelUiRun({ sessionId: body.sessionId, runId: body.runId }))
+      })
+      route(UI_ROUTES.runApproval, ['POST'], async (request) => {
+        const body = await readJson(request)
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+          return json({ ok: false, status: 'error', error: { code: 'INVALID_JSON', message: 'request body must be {"sessionId":"...","approvalId":"...","approved":true|false}' } }, 400)
+        }
+        return json(await bridge.decideUiRunApproval({ sessionId: body.sessionId, approvalId: body.approvalId, approved: body.approved }))
       })
     } catch (error) {
       for (const dispose of disposers) void Promise.resolve(dispose()).catch(() => {})

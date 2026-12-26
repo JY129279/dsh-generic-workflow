@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
       dangerousToggle: '启用内置危险命令规则',
       dangerousDesc: '默认关闭以兼容旧配方。开启后会拒绝匹配以下字面模式的直接调用（即使配方写 allow）。',
       dangerousList: 'shutdown / diskpart / format / mkfs / fsck；rm、rmdir、del、erase、rd 带 -rf、--force、--recursive、/s、/q；powershell / cmd 中出现 remove-item、format、clear-disk 等字样。',
-      askHint: '普通 DSH 工具调用没有交互审批界面：未获批准的 ask 会安全失败且绝不 spawn。可用随包 CLI 审批，或只对完全可信的配方显式放宽。',
+      askHint: '默认及未获批准的 ask 都不会自动执行：普通 DSH 工具调用没有交互审批界面，会安全失败且绝不 spawn；输入框上方的“运行”按钮会在命令执行前显示完整调用，由你批准一次或拒绝。也可用随包 CLI 审批，或只对完全可信的配方显式放宽。',
       subagentTitle: '有界 subagent',
       subagentDesc: '默认关闭，不影响旧配方。只有配方显式包含 subagents 限制和 subagent 步骤时才可使用；主 agent 仍恰好一个。',
       subagentEnabled: '启用有界 subagent',
@@ -123,7 +123,7 @@ window.__ModuleLoader__.load({
       runRunningShort: '运行中',
       runAgain: '再次运行',
       runRetry: '重新运行',
-      runHintIdle: '点击开关立即运行所选工作流；悬停可查看输入和步骤。',
+      runHintIdle: '点击“运行”立即运行所选工作流；悬停可查看输入和步骤。',
       runStarting: '正在启动并执行本地步骤…',
       runSteps: '步',
       runCompleted: '完成',
@@ -136,7 +136,7 @@ window.__ModuleLoader__.load({
       runStepPending: '等待',
       runInputsTitle: '运行参数',
       runStepsTitle: '步骤进度',
-      runNoInputs: '此工作流无需输入，点击运行即可。',
+      runNoInputs: '此工作流无需输入，点击“运行”即可。',
       runRequired: '必填',
       runOptional: '可选',
       runDefault: '默认',
@@ -167,8 +167,21 @@ window.__ModuleLoader__.load({
       runRunHintIdle: '点击立即运行所选工作流：先执行本地步骤，需要模型时由独立智能体待命完成。不会改动当前主对话或上下文。',
       runRunHintAgain: '再次运行会创建一个新 run，不覆盖旧配方和旧产品。',
       runRunHintDisabled: '当前工作流正在运行；如需停止请点“取消”。',
-      runCancelHintActive: '只取消当前工作流自己的启动或隔离子智能体，不会取消主智能体，也不会改动主对话或草稿。',
+      runCancelHintActive: '只取消当前工作流自己的启动或隔离子智能体；等待中的命令批准按拒绝处理，不会在取消后执行。不会取消主智能体，也不会改动主对话或草稿。',
       runCancelHintIdle: '当前没有可取消的运行；只有启动中或运行中可用。',
+      runApprovalWaiting: '等待批准',
+      runApprovalTitle: '需要你的批准',
+      runApprovalStep: '步骤',
+      runApprovalReason: '触发原因',
+      runApprovalFullCommand: '即将直接执行（不经过 shell）；逐项转义显示完整 argv',
+      runApprovalOnce: '批准一次',
+      runApprovalReject: '拒绝',
+      runApprovalActing: '正在提交决定…',
+      runApprovalScope: '仅批准这一次运行中的这一条命令；不会修改配方、默认策略，也不会记住批准。',
+      runApprovalSecretNote: '已声明的 secret 会脱敏显示；请在批准前核对完整调用。',
+      runApprovalFailed: '提交审批决定失败',
+      runApprovalHint: '这是默认 ask 的正常人工审批：命令尚未运行。核对命令后选择“批准一次”或“拒绝”。',
+      runRunHintAwaitingApproval: '这条命令正在等待你的批准，当前不会执行。请在下方审批区选择批准一次或拒绝。',
       runDetailsHint: '固定或收起说明面板；聚焦输入框时会自动保持展开。',
       runFieldHintRequired: '使用提示：必填，请输入后点“运行”；留空不会启动。',
       runFieldHintOptional: '使用提示：可选，留空会省略或使用配方默认值。',
@@ -220,7 +233,7 @@ window.__ModuleLoader__.load({
       dangerousToggle: 'Enable built-in dangerous-command rules',
       dangerousDesc: 'Off by default for compatibility with existing recipes. When on, these literal guardrails deny matching direct invocations even if a recipe says allow.',
       dangerousList: 'shutdown / diskpart / format / mkfs / fsck; rm, rmdir, del, erase or rd with -rf, --force, --recursive, /s or /q; powershell/cmd arguments containing remove-item, format, clear-disk and similar text.',
-      askHint: 'Normal DSH tool calls have no interactive approval UI: an unapproved ask fails closed and never spawns. Use the bundled CLI to approve, or explicitly relax only a fully trusted recipe.',
+      askHint: 'Default and unapproved ask commands never run automatically: normal DSH tool calls have no interactive approval UI, so they fail closed and never spawn. The Run button above the composer shows the full invocation before execution and lets you approve once or reject it. You can also approve in the bundled CLI, or explicitly relax only a fully trusted recipe.',
       subagentTitle: 'Bounded subagents',
       subagentDesc: 'Off by default; existing recipes are unchanged. Usable only when a recipe explicitly declares both subagents limits and subagent steps. The main agent stays exactly one.',
       subagentEnabled: 'Enable bounded subagents',
@@ -302,7 +315,7 @@ window.__ModuleLoader__.load({
       runRunningShort: 'Running',
       runAgain: 'Run again',
       runRetry: 'Run again',
-      runHintIdle: 'Flip the switch to run the selected workflow now; hover for inputs and steps.',
+      runHintIdle: 'Click Run to start the selected workflow now; hover for inputs and steps.',
       runStarting: 'Starting and running local steps…',
       runSteps: 'steps',
       runCompleted: 'Done',
@@ -315,7 +328,7 @@ window.__ModuleLoader__.load({
       runStepPending: 'pending',
       runInputsTitle: 'Inputs',
       runStepsTitle: 'Steps',
-      runNoInputs: 'No inputs required. Flip the switch to run.',
+      runNoInputs: 'No inputs required. Click Run to start.',
       runRequired: 'required',
       runOptional: 'optional',
       runDefault: 'default',
@@ -346,8 +359,21 @@ window.__ModuleLoader__.load({
       runRunHintIdle: 'Click to run the selected workflow now: local steps start first and an isolated standby agent handles the model step. The current conversation and context stay untouched.',
       runRunHintAgain: 'Running again creates a new run and never overwrites old recipes or products.',
       runRunHintDisabled: 'This workflow is running. Click Cancel to stop it.',
-      runCancelHintActive: 'Cancels only this workflow launch or its isolated agent; the main agent, conversation and draft stay untouched.',
+      runCancelHintActive: 'Cancels only this workflow launch or its isolated agent; a pending command approval becomes a rejection and never runs afterward. The main agent, conversation and draft stay untouched.',
       runCancelHintIdle: 'Nothing to cancel. Available only while starting or running.',
+      runApprovalWaiting: 'Awaiting approval',
+      runApprovalTitle: 'Your approval is required',
+      runApprovalStep: 'Step',
+      runApprovalReason: 'Policy reason',
+      runApprovalFullCommand: 'Direct execution, without a shell; escaped argv shows the complete invocation',
+      runApprovalOnce: 'Approve once',
+      runApprovalReject: 'Reject',
+      runApprovalActing: 'Submitting your decision…',
+      runApprovalScope: 'Approves only this command in this run. It does not change the recipe or default policy and is not remembered.',
+      runApprovalSecretNote: 'Declared secrets are redacted. Review the complete invocation before approving.',
+      runApprovalFailed: 'Could not submit the approval decision',
+      runApprovalHint: 'This is the normal human approval step for ask: the command has not run. Review it, then choose Approve once or Reject.',
+      runRunHintAwaitingApproval: 'This command is waiting for your approval and will not run yet. Use Approve once or Reject in the approval area below.',
       runDetailsHint: 'Pin or collapse the details panel. Focusing an input keeps it open.',
       runFieldHintRequired: 'Usage: required. Enter a value before clicking Run; leaving it blank will not start.',
       runFieldHintOptional: 'Usage: optional. Leave blank to omit it or use the recipe default.',
@@ -463,6 +489,14 @@ window.__ModuleLoader__.load({
       runWarn: { color: C.warn, fontSize: 11, lineHeight: '16px', overflowWrap: 'anywhere' },
       runError: { color: C.error, fontSize: 12, lineHeight: '18px', overflowWrap: 'anywhere', flexBasis: '100%' },
       runOutput: { fontSize: 11, color: C.secondary, lineHeight: '17px', overflowWrap: 'anywhere' },
+      runApproval: { flexBasis: '100%', display: 'grid', gap: 7, minWidth: 0, padding: '10px 11px', border: `1px solid ${C.warn}`, borderRadius: 8, background: C.inset },
+      runApprovalHead: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12, lineHeight: '18px' },
+      runApprovalTitle: { fontWeight: 650, color: C.warn },
+      runApprovalStep: { color: C.secondary, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' },
+      runApprovalMeta: { display: 'grid', gap: 2, color: C.secondary, fontSize: 12, lineHeight: '18px', overflowWrap: 'anywhere' },
+      runApprovalCommand: { margin: 0, padding: '7px 9px', border: `1px solid ${C.border}`, borderRadius: 6, background: C.surface, color: C.primary, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 12, lineHeight: '18px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 180, overflow: 'auto', userSelect: 'text' },
+      runApprovalNote: { color: C.tertiary, fontSize: 11, lineHeight: '17px', overflowWrap: 'anywhere' },
+      runApprovalActions: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
       runToast: { margin: '0 12px 8px', padding: '5px 8px 5px 10px', borderRadius: 8, background: C.inset, border: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, lineHeight: '18px' },
       runToastClose: { flex: 'none', border: 'none', background: 'transparent', color: C.tertiary, cursor: 'pointer', font: 'inherit', fontSize: 14, lineHeight: '18px', padding: '0 3px' },
     }
@@ -786,7 +820,14 @@ window.__ModuleLoader__.load({
       return lines.join('\n')
     }
 
-    function RunDockPanel({ tr, selected, run, active, busy, formValues, onField, onPin, error, warning }) {
+    /** Escaped argv keeps argument boundaries visible for the one-shot approval decision. */
+    function formatApprovalArgv(approval) {
+      const argv = Array.isArray(approval?.argv) ? approval.argv : []
+      if (argv.length === 0) return typeof approval?.command === 'string' ? approval.command : ''
+      return argv.map(argument => JSON.stringify(String(argument))).join(' ')
+    }
+
+    function RunDockPanel({ tr, selected, run, active, busy, formValues, onField, onPin, error, warning, approval, approvalActing, onApprove, onReject }) {
       const inputs = Array.isArray(selected?.inputs) ? selected.inputs : []
       const disabled = Boolean(active || busy)
       const runMatches = Boolean(run && run.workflow === selected?.name && !busy)
@@ -795,6 +836,28 @@ window.__ModuleLoader__.load({
         : (Array.isArray(selected?.steps) ? selected.steps : []).map((step, index) => ({ index: index + 1, id: step.id, type: step.type, status: 'pending', error: null }))
       const outputs = runMatches && run.status === 'completed' ? run.outputs : null
       return h('div', { style: styles.runPanel, 'data-generic-workflow-run-panel': 'open' },
+        approval ? h('div', {
+          role: 'alertdialog', 'aria-label': tr('runApprovalTitle'), 'data-generic-workflow-approval': approvalActing ? 'submitting' : 'pending',
+          title: tr('runApprovalHint'), style: styles.runApproval,
+        },
+        h('div', { style: styles.runApprovalHead },
+          h('span', { style: styles.runApprovalTitle }, tr('runApprovalTitle')),
+          h('span', { style: styles.runApprovalStep }, `${tr('runApprovalStep')} ${approval.stepId}`)),
+        h('div', { style: styles.runApprovalMeta },
+          h('span', null, approval.command),
+          approval.reason || approval.policySource ? h('span', null, `${tr('runApprovalReason')}: ${[approval.policySource, approval.reason].filter(Boolean).join(' — ')}`) : null),
+        h('pre', { style: styles.runApprovalCommand, title: tr('runApprovalFullCommand'), 'aria-label': tr('runApprovalFullCommand') }, formatApprovalArgv(approval)),
+        h('div', { style: styles.runApprovalNote }, tr('runApprovalSecretNote')),
+        h('div', { style: styles.runApprovalNote }, tr('runApprovalScope')),
+        h('div', { style: styles.runApprovalActions },
+          h('button', {
+            type: 'button', 'data-generic-workflow-approval-button': 'approve', disabled: Boolean(approvalActing),
+            title: tr('runApprovalScope'), onClick: onApprove, style: { ...styles.runPrimary, ...(approvalActing ? styles.runPrimaryDisabled : {}) },
+          }, h('span', { 'aria-hidden': true }, '✓'), h('span', null, approvalActing ? tr('runApprovalActing') : tr('runApprovalOnce'))),
+          h('button', {
+            type: 'button', 'data-generic-workflow-approval-button': 'reject', disabled: Boolean(approvalActing),
+            title: tr('runApprovalReject'), onClick: onReject, style: { ...styles.runCancelButton, ...(approvalActing ? styles.runCancelIdle : {}) },
+          }, h('span', { 'aria-hidden': true }, '×'), h('span', null, tr('runApprovalReject'))))) : null,
         h('div', { style: styles.runSection },
           h('div', { style: styles.runSectionTitle }, tr('runInputsTitle')),
           h('p', { style: styles.runDesc }, selected?.description || tr('runDescFallback')),
@@ -880,11 +943,21 @@ window.__ModuleLoader__.load({
       const [formValues, setFormValues] = useState({})
       const [toast, setToast] = useState(null)
       const [cancelling, setCancelling] = useState(false)
+      const [approval, setApproval] = useState(null)
+      const [approvalActing, setApprovalActing] = useState(false)
       const alive = useRef(true)
       const currentSession = useRef(sessionId)
       const lastObserved = useRef(null)
       const cancelRequested = useRef(false)
+      const decidedApproval = useRef(null)
       const notify = typeof props?.inputActions?.notify === 'function' ? props.inputActions.notify : null
+      // A stale poll can still contain an approval the user just decided.
+      // Never resurrect that capability; a later ask gets a fresh random id.
+      const observeApproval = (next) => {
+        const value = next && typeof next === 'object' ? next : null
+        if (value && value.id === decidedApproval.current) return
+        setApproval(value)
+      }
       const announce = (finished) => {
         const files = Array.isArray(finished.outputs?.finalFiles) ? finished.outputs.finalFiles : []
         const product = files.length > 0 ? ` · ${files.slice(0, 3).join(' · ')}${files.length > 3 ? ` +${files.length - 3}` : ''}` : ''
@@ -911,7 +984,10 @@ window.__ModuleLoader__.load({
         setFormValues({})
         setToast(null)
         setCancelling(false)
+        setApproval(null)
+        setApprovalActing(false)
         cancelRequested.current = false
+        decidedApproval.current = null
         lastObserved.current = null
         if (!sessionId) return () => { alive.current = false }
         const refresh = async (initial) => {
@@ -919,6 +995,7 @@ window.__ModuleLoader__.load({
             const value = await api(`/run?sessionId=${encodeURIComponent(sessionId)}`)
             if (!alive.current || currentSession.current !== sessionId) return
             setConsoleState(value)
+            observeApproval(value.approval ?? null)
             const list = Array.isArray(value.workflows) ? value.workflows : []
             setSelectedName(previous => list.some(item => item.name === previous)
               ? previous
@@ -942,6 +1019,23 @@ window.__ModuleLoader__.load({
           if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', onFocus)
         }
       }, [sessionId])
+      // Before startRun returns there is no tracked run yet, but a command may
+      // already be paused on the Host waiting for the user's decision.
+      useEffect(() => {
+        if (!sessionId || !busy) return undefined
+        let stopped = false
+        const poll = async () => {
+          try {
+            const value = await api(`/run?sessionId=${encodeURIComponent(sessionId)}`)
+            if (!stopped && alive.current && currentSession.current === sessionId) observeApproval(value.approval ?? null)
+          } catch { /* keep the last confirmed card; the next poll or start response reconciles it */ }
+        }
+        void poll()
+        const timer = setInterval(() => {
+          if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void poll()
+        }, 250)
+        return () => { stopped = true; clearInterval(timer) }
+      }, [sessionId, busy])
       useEffect(() => {
         if (!sessionId || !run || !isRunActive(run)) return undefined
         let cancelled = false
@@ -953,6 +1047,8 @@ window.__ModuleLoader__.load({
             failures = 0
             setWarning(null)
             setRun(previous => previous && previous.runId === run.runId ? value.run : previous)
+            if (value.run && !isRunActive(value.run)) observeApproval(null)
+            else observeApproval(value.approval ?? null)
           } catch {
             failures += 1
             if (!cancelled && alive.current && failures >= 2) setWarning(tr('runPollWarning'))
@@ -975,16 +1071,17 @@ window.__ModuleLoader__.load({
       if (!sessionId || !runDockVisible(consoleState)) return null
       const selected = workflows.find(item => item.name === selectedName) ?? workflows[0]
       const active = isRunActive(run)
+      const hasApproval = Boolean(approval)
       const runMatches = Boolean(run && selected && run.workflow === selected.name)
       const status = active ? run.status : (run?.status === 'completed' || run?.status === 'failed' || run?.status === 'cancelled') && runMatches ? run.status : 'idle'
-      const showPanel = hovered || pinned || active || busy || status === 'failed' || status === 'cancelled' || (status === 'completed' && toast !== null)
+      const showPanel = hovered || pinned || active || busy || hasApproval || status === 'failed' || status === 'cancelled' || (status === 'completed' && toast !== null)
       const selectedValues = formValues[selected.name] ?? {}
       const onField = (name, value) => {
         setError(null)
         setFormValues(previous => ({ ...previous, [selected.name]: { ...(previous[selected.name] ?? {}), [name]: value } }))
       }
       const startRun = async () => {
-        if (busy || active || !selected) return
+        if (busy || active || hasApproval || !selected) return
         const built = buildWorkflowInputs(selected, selectedValues, tr)
         if (!built.ok) {
           setError(built.error)
@@ -1022,27 +1119,54 @@ window.__ModuleLoader__.load({
           }
         }
       }
+      const decideApproval = async (approved) => {
+        if (!approval || approvalActing) return
+        const approvalId = approval.id
+        decidedApproval.current = approvalId
+        setApprovalActing(true)
+        setError(null)
+        setPinned(true)
+        try {
+          await api('/run/approval', { method: 'POST', body: { sessionId, approvalId, approved } })
+          if (!alive.current || currentSession.current !== sessionId) return
+          setApproval(null)
+        } catch (failure) {
+          if (!alive.current || currentSession.current !== sessionId) return
+          if (failure?.code === 'APPROVAL_NOT_PENDING') {
+            setApproval(null)
+          } else {
+            decidedApproval.current = null
+            setError(`${tr('runApprovalFailed')}: ${failure?.message ?? failure}`)
+          }
+        } finally {
+          if (alive.current && currentSession.current === sessionId) setApprovalActing(false)
+        }
+      }
       const cancelRun = async () => {
-        if (cancelling || !(busy || active)) return
+        if (cancelling || approvalActing || !(busy || active || hasApproval)) return
         cancelRequested.current = true
+        if (approval) decidedApproval.current = approval.id
         setCancelling(true)
         setError(null)
         try {
           const value = await api('/run/cancel', { method: 'POST', body: { sessionId, ...(run?.runId ? { runId: run.runId } : {}) } })
           if (!alive.current || currentSession.current !== sessionId) return
+          if (approval) setApproval(null)
           if (value.run) setRun(value.run)
           if (!value.run && !busy) setCancelling(false)
         } catch (failure) {
           if (alive.current) {
+            if (approval) decidedApproval.current = null
             cancelRequested.current = false
             setCancelling(false)
             setError(`${tr('runCancel')}: ${failure?.message ?? failure}`)
           }
         }
       }
-      const color = busy ? C.brand : status === 'completed' ? C.success : status === 'failed' ? C.error : status === 'cancelled' ? C.warn : C.brand
+      const color = hasApproval ? C.warn : busy ? C.brand : status === 'completed' ? C.success : status === 'failed' ? C.error : status === 'cancelled' ? C.warn : C.brand
       let detail = ''
-      if (busy) detail = tr('runStarting')
+      if (hasApproval) detail = `${tr('runApprovalWaiting')} · ${approval.stepId}`
+      else if (busy) detail = tr('runStarting')
       else if (run && active) {
         const prefix = run.workflow !== selected.name ? `${run.workflow} · ` : ''
         detail = `${prefix}${run.percent}% · ${run.completedSteps}/${run.totalSteps} ${tr('runSteps')} · ${run.status === 'awaiting_agent' ? tr('runWaitingModel') : tr('runRunningShort')}${run.activeStepId ? ` ${run.activeStepId}` : ''}`
@@ -1054,16 +1178,16 @@ window.__ModuleLoader__.load({
             ? `${prefix}${run.percent}% · ${run.completedSteps}/${run.totalSteps} ${tr('runSteps')} · ${tr('runCancelled')}`
             : `${prefix}${run.percent}% · ${run.completedSteps}/${run.totalSteps} ${tr('runSteps')} · ${tr('runFailed')}${run.activeStepId ? ` ${run.activeStepId}` : ''}`
       }
-      const runningNow = Boolean(busy || active)
-      const runLabel = busy ? tr('runStartingShort') : active ? tr('runRunningShort') : status === 'completed' ? tr('runAgain') : status === 'failed' || status === 'cancelled' ? tr('runRetry') : tr('runStart')
-      const runHint = busy || active ? tr('runRunHintDisabled') : status === 'completed' || status === 'failed' || status === 'cancelled' ? tr('runRunHintAgain') : tr('runRunHintIdle')
+      const runLocked = Boolean(busy || active || hasApproval)
+      const runLabel = hasApproval ? tr('runApprovalWaiting') : busy ? tr('runStartingShort') : active ? tr('runRunningShort') : status === 'completed' ? tr('runAgain') : status === 'failed' || status === 'cancelled' ? tr('runRetry') : tr('runStart')
+      const runHint = hasApproval ? tr('runRunHintAwaitingApproval') : busy || active ? tr('runRunHintDisabled') : status === 'completed' || status === 'failed' || status === 'cancelled' ? tr('runRunHintAgain') : tr('runRunHintIdle')
       const runTitle = `${runLabel}：${selected.name}\n${runHint}${detail ? `\n${detail}` : ''}`
-      const cancelable = Boolean(busy || active)
+      const cancelable = Boolean(busy || active || hasApproval)
       const cancelTitle = cancelable ? tr('runCancelHintActive') : tr('runCancelHintIdle')
       const selectTitle = `${tr('runSelect')}：${selected.name}\n${selected.description || tr('runDescFallback')}\n${tr('runSelectHint')}`
       const progressTitle = `${detail || tr('runHoverHint')}\n${tr('runProgressHint')}`
       const detailsTitle = `${showPanel ? tr('runHideDetails') : tr('runShowDetails')} — ${tr('runDetailsHint')}`
-      const dockState = busy ? 'starting' : run && (active || runMatches) ? run.status : 'idle'
+      const dockState = hasApproval ? 'approval' : busy ? 'starting' : run && (active || runMatches) ? run.status : 'idle'
       const form = selectedValues
       return h('section', {
         style: styles.runRoot, 'data-generic-workflow-run-dock': dockState, 'data-run-percent': run && !busy ? String(run.percent) : '',
@@ -1077,10 +1201,10 @@ window.__ModuleLoader__.load({
             onChange: event => { setSelectedName(event.target.value); setError(null); setWarning(null); setPinned(false); setToast(null) },
           }, ...workflows.map(item => h('option', { key: item.name, value: item.name }, item.name))),
           h('span', { style: styles.runChevron, 'aria-hidden': true }, '▾')),
-        run && !busy || busy
+        hasApproval || busy || (run && !busy)
           ? h('span', { style: styles.runProgress },
             h('span', { style: styles.runTrack, 'aria-hidden': true },
-              h('span', { style: { ...styles.runFill, background: color, width: busy ? '32%' : `${run?.percent ?? 0}%` } })),
+              h('span', { style: { ...styles.runFill, background: color, width: busy || hasApproval ? '32%' : `${run?.percent ?? 0}%` } })),
             h('span', { style: styles.runProgressText, role: 'status', 'aria-live': 'polite', title: progressTitle }, detail))
           : h('span', { style: { ...styles.runProgress, justifyContent: 'flex-start' } },
             h('span', { style: styles.runCount, title: tr('runConsoleHint') }, `${workflows.length} ${tr('runReady')}`),
@@ -1089,14 +1213,14 @@ window.__ModuleLoader__.load({
           h('button', {
             type: 'button', 'data-generic-workflow-run-button': 'run',
             'aria-label': `${runLabel} ${selected.name}${active ? ` — ${tr('runRunningShort')}` : ''}`,
-            title: runTitle, disabled: Boolean(busy || active), onClick: () => { void startRun() },
-            style: { ...styles.runPrimary, ...(busy || active ? styles.runPrimaryDisabled : {}) },
+            title: runTitle, disabled: runLocked, onClick: () => { void startRun() },
+            style: { ...styles.runPrimary, ...(runLocked ? styles.runPrimaryDisabled : {}) },
           }, h('span', { 'aria-hidden': true }, busy || active ? '●' : '▶'), h('span', null, runLabel)),
           h('button', {
             type: 'button', 'data-generic-workflow-run-button': 'cancel',
-            'aria-label': tr('runCancel'), title: cancelTitle, disabled: !cancelable || cancelling,
+            'aria-label': tr('runCancel'), title: cancelTitle, disabled: !cancelable || cancelling || approvalActing,
             onClick: () => { void cancelRun() },
-            style: { ...styles.runCancelButton, ...(!cancelable || cancelling ? styles.runCancelIdle : {}) },
+            style: { ...styles.runCancelButton, ...(!cancelable || cancelling || approvalActing ? styles.runCancelIdle : {}) },
           }, h('span', { 'aria-hidden': true }, '■'), h('span', null, cancelling ? tr('runCancelling') : tr('runCancel')))),
         h('button', {
           type: 'button', 'aria-expanded': showPanel, 'aria-label': showPanel ? tr('runHideDetails') : tr('runShowDetails'), title: detailsTitle,
@@ -1113,6 +1237,9 @@ window.__ModuleLoader__.load({
       showPanel ? h(RunDockPanel, {
         tr, selected, run, active, busy, formValues: form, onField,
         onPin: () => setPinned(true), error, warning,
+        approval, approvalActing,
+        onApprove: () => { void decideApproval(true) },
+        onReject: () => { void decideApproval(false) },
       }) : null)
     }
 
@@ -1476,7 +1603,7 @@ window.__ModuleLoader__.load({
         NS, API, MARKET_API, zh, en, draftProblem, normalizeClientConfig, DEFAULT_CONFIG,
         GenericWorkflowSettings, GenericWorkflowRunDock, RunDockPanel,
         marketCapabilities, marketCheckStatus, marketApplyUpdate, marketRollback, marketOperationResult,
-        runDockVisible, isRunActive, displayDefault, buildWorkflowInputs, inputUsageHint, stepUsageHint,
+        runDockVisible, isRunActive, displayDefault, buildWorkflowInputs, inputUsageHint, stepUsageHint, formatApprovalArgv,
       },
     }
   },
