@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
       commandTitle: '命令护栏',
       commandDesc: '只约束配方直接 spawn 的命令，是可信配方的误操作护栏，不是沙箱；无法阻止脚本内部行为。',
       commandDefault: '默认策略',
-      commandDefaultDesc: '仅用于没有声明自己的 commandPolicy.default 的配方。init 和显式步骤 policy 仍按 deny > ask > allow 生效。',
+      commandDefaultDesc: '用于没有声明自己的 commandPolicy 的旧配方或未显式选择默认值的调用；默认 ask，需人工批准。配方显式写 allow 才直接放行；匹配规则和显式步骤 policy 仍按 deny > ask > allow 生效。',
       allow: 'allow · 直接允许',
       ask: 'ask · 需人工批准',
       deny: 'deny · 默认拒绝',
@@ -213,7 +213,7 @@ window.__ModuleLoader__.load({
       commandTitle: 'Command guardrails',
       commandDesc: 'These guard only direct recipe spawn calls. They are mistake guardrails for trusted recipes, not a sandbox, and cannot constrain code inside a script.',
       commandDefault: 'Default policy',
-      commandDefaultDesc: 'Used only when a recipe does not declare its own commandPolicy.default. Matching rules and explicit step policies still resolve by deny > ask > allow.',
+      commandDefaultDesc: 'Used for legacy recipes without their own commandPolicy or calls without an explicit default. Defaults to ask (human approval). A recipe must explicitly opt into allow; matching rules and explicit step policies still resolve by deny > ask > allow.',
       allow: 'allow · run directly',
       ask: 'ask · require human approval',
       deny: 'deny · block by default',
@@ -472,7 +472,7 @@ window.__ModuleLoader__.load({
     }
 
     const DEFAULT_CONFIG = {
-      commandPolicy: { default: 'allow', dangerousRules: false },
+      commandPolicy: { default: 'ask', dangerousRules: false },
       subagents: { enabled: false, maxCount: 2, maxConcurrency: 1 },
       usage: { observe: true, budgetWarnTokens: null },
       outputs: { enabled: false, root: '.generic-workflow/runs', template: '{{runId}}', overwrite: 'error' },

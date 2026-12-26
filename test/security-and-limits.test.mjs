@@ -201,6 +201,104 @@ test('agent maxBytes and tool maxBytes bound prompts and previews without corrup
   assert.equal(state.usage.modelVisibleBytes, state.usage.calls.reduce((sum, call) => sum + call.bytes, 0))
 })
 
+test('omitted commandPolicy asks by default; approval is required before any spawn', async (t) => {
+  const workspace = await makeWorkspace(t, 'default-ask-')
+  await put(workspace, 'scripts/mark.mjs', "import fs from 'node:fs'; fs.writeFileSync('ran.txt', 'yes')\n")
+  await writeWorkflow(workspace, 'untrusted', {
+    steps: [
+      { id: 'run', type: 'command', command: [nodeExecutable, 'scripts/mark.mjs'] },
+      { id: 'think', type: 'agent', prompt: 'Say ok.' },
+    ],
+  }, { trusted: false })
+  const blocked = await startRun({ workspace, workflow: 'untrusted' })
+  assert.equal(blocked.status, 'failed')
+  assert.match(blocked.text, /COMMAND_APPROVAL_REQUIRED/)
+  assert.match(blocked.text, /default is ask/)
+  await assert.rejects(fs.access(path.join(workspace, 'ran.txt')), { code: 'ENOENT' })
+  const state = await inspectRun(workspace, blocked.runId)
+  assert.equal(state.executionSnapshot.mode, 'frozen-engine-inputs')
+  assert.equal(state.steps[0].status, 'failed')
+  let prompts = 0
+  const approved = await startRun({ workspace, workflow: 'untrusted', approve: async (request) => {
+    prompts += 1
+    assert.equal(request.stepId, 'run')
+    return true
+  } })
+  assert.equal(approved.status, 'awaiting_agent')
+  assert.equal(prompts, 1)
+  assert.equal(await readText(workspace, 'ran.txt'), 'yes')
+})
+
+test('run freezes engine-managed templates and prompt files; resume ignores later workspace edits and rejects frozen-file tampering', async (t) => {
+  const workspace = await makeWorkspace(t, 'frozen-inputs-')
+  await put(workspace, '.generic-workflow/workflows/templates/prompt.md', 'Summarize {{inputs.title}} only.')
+  await put(workspace, '.generic-workflow/workflows/templates/final.md', 'V1:{{agent}}')
+  await writeWorkflow(workspace, 'frozen', {
+    inputs: { title: { type: 'string', default: 'notes' } },
+    steps: [
+      { id: 'think', type: 'agent', promptFile: 'templates/prompt.md', maxBytes: 2048 },
+      { id: 'render', type: 'render', template: 'templates/final.md', to: 'final.md' },
+    ],
+  })
+  const started = await startRun({ workspace, workflow: 'frozen' })
+  assert.equal(started.status, 'awaiting_agent')
+  assert.match(started.text, /snapshot: recipe\+2 engine files frozen; external scripts NOT frozen/)
+  const runDir = path.join(workspace, '.generic-workflow', 'runs', started.runId)
+  let state = await inspectRun(workspace, started.runId)
+  assert.equal(state.executionSnapshot.mode, 'frozen-engine-inputs')
+  assert.deepEqual(state.executionSnapshot.files.map(file => file.field), ['steps.think.promptFile', 'steps.render.template'])
+  assert.deepEqual(state.executionSnapshot.files.map(file => file.source), ['templates/prompt.md', 'templates/final.md'])
+  assert.deepEqual(state.executionSnapshot.files.map(file => file.storedAs), ['execution-inputs/templates/prompt.md', 'execution-inputs/templates/final.md'])
+  const manifestText = await fs.readFile(path.join(runDir, 'execution-inputs.json'), 'utf8')
+  const manifest = JSON.parse(manifestText)
+  assert.equal(manifest.mode, 'frozen-engine-inputs')
+  assert.equal(manifest.recipe.normalizedSha256, state.executionSnapshot.recipe.normalizedSha256)
+  assert.match(manifest.notFrozen, /executables.*scripts.*not frozen/i)
+  assert.equal(await fs.readFile(path.join(runDir, 'execution-inputs', 'templates', 'final.md'), 'utf8'), 'V1:{{agent}}')
+
+  // Workspace edits after start cannot change the renderer used by submit/retry.
+  await put(workspace, '.generic-workflow/workflows/templates/final.md', 'TAMPERED:{{agent}}')
+  await put(workspace, '.generic-workflow/workflows/templates/prompt.md', 'TAMPERED PROMPT')
+  const done = await submitRun({ workspace, runId: started.runId, result: 'answer', maxBytes: 4096 })
+  assert.equal(done.status, 'completed')
+  assert.match(done.text, /snapshot: recipe\+2 engine files frozen; external scripts NOT frozen/)
+  assert.equal(await readText(workspace, `.generic-workflow/runs/${started.runId}/final.md`), 'V1:answer')
+
+  // A second run detects edits to the frozen copy itself before accepting submit.
+  await put(workspace, '.generic-workflow/workflows/templates/final.md', 'V2:{{agent}}')
+  const second = await startRun({ workspace, workflow: 'frozen' })
+  const secondDir = path.join(workspace, '.generic-workflow', 'runs', second.runId)
+  await fs.writeFile(path.join(secondDir, 'execution-inputs', 'templates', 'final.md'), 'EVIL:{{agent}}', 'utf8')
+  await assert.rejects(() => submitRun({ workspace, runId: second.runId, result: 'answer' }), { code: 'EXECUTION_SNAPSHOT_TAMPERED' })
+  state = await inspectRun(workspace, second.runId)
+  assert.equal(state.status, 'awaiting_agent', 'failed verification leaves the paused run intact for inspection')
+  assert.equal(state.agent.submitted, false)
+  await assert.rejects(fs.access(path.join(secondDir, 'agent-result.md')), { code: 'ENOENT' })
+})
+
+test('external command scripts are explicitly not frozen and retry observes the changed script', async (t) => {
+  const workspace = await makeWorkspace(t, 'external-script-')
+  const script = 'scripts/check.mjs'
+  await put(workspace, script, "console.error('script-v1 failed'); process.exit(4)\n")
+  await writeWorkflow(workspace, 'external', {
+    steps: [
+      { id: 'check', type: 'command', command: [nodeExecutable, script] },
+      { id: 'think', type: 'agent', prompt: 'Say ok.' },
+    ],
+  })
+  const failed = await startRun({ workspace, workflow: 'external', maxBytes: 1024 })
+  assert.equal(failed.status, 'failed')
+  assert.match(failed.text, /snapshot: recipe\+0 engine files frozen; external scripts NOT frozen \[check\]/)
+  let state = await inspectRun(workspace, failed.runId)
+  assert.deepEqual(state.executionSnapshot.externalCommands, [{ stepId: 'check', executable: nodeExecutable, argv: [nodeExecutable, script] }])
+  await put(workspace, script, "console.log('script-v2 ran');\n")
+  const retried = await retryRun({ workspace, runId: failed.runId, maxBytes: 1024 })
+  assert.equal(retried.status, 'awaiting_agent')
+  assert.match(await readText(workspace, `.generic-workflow/runs/${failed.runId}/logs/check.stdout.log`), /script-v2 ran/)
+  state = await inspectRun(workspace, failed.runId)
+  assert.equal(state.steps[0].attempts, 2)
+})
+
 test('ordinary long command output stays in local logs while the tool result stays bounded', async (t) => {
   const workspace = await makeWorkspace(t, 'logs-')
   await put(workspace, 'scripts/noisy.mjs', [

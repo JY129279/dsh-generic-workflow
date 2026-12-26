@@ -2,6 +2,16 @@
 
 本项目遵循语义化版本。日期以 Asia/Shanghai 为准。
 
+## [0.6.0] - 2026-12-27
+
+### Changed
+
+- **命令默认需批准**：`commandPolicy` 缺失时归一化为 `ask`，插件配置的默认策略也从 `allow` 改为 `ask`。可信配方必须显式写 `allow`（或命中窄的显式 allow 规则）；普通 DSH 工具调用遇到未批准的 `ask` 继续 fail closed。`reading-digest` 示例显式只放行自己的分析命令。旧 run 不自动继承旧的宽松默认。
+- **运行冻结扩展到引擎托管的模板**：新 run 将 `render.template` 和 `agent.promptFile` 复制到 `run/execution-inputs/`，在 `execution-inputs.json` 与 `state.json.executionSnapshot` 记录来源、大小与 SHA-256。`submit`/`retry` 在修改持久状态前校验冻结清单与文件摘要，检测到篡改返回 `EXECUTION_SNAPSHOT_TAMPERED`。
+- **如实披露未冻结范围**：状态、完成、失败与 inspect 结果标明“配方 + 引擎模板已冻结；外部脚本未冻结”，并列出已声明的 command 步骤。命令可执行文件、脚本、依赖、运行时读取的数据及子代理行为仍需用户自行固定。旧 run 没有清单时明确标为 legacy，不声称已冻结。
+- README 收窄为“本地串行工作流运行器”的定位，移除通用平台暗示；旧 `chat-mode` 明确标为弃用。版本升至 `0.6.0`：命令默认从直接执行改为人工批准属于不兼容的默认行为变更，因此按预 1.0 语义化版本升 minor；旧资产 `0.5.1` 保留在原 Release。
+- 验证：`npm run check`、`npm test`（**75 项通过 / 0 失败 / 0 跳过**）、离线 demo 与 benchmark 通过。未用真实模型或正式更新渠道验收 0.6.0；0.5.1 的真机结果不延续为本版证明。
+
 ## [0.5.1] - 2026-12-25
 
 ### Fixed

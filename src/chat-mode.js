@@ -1,4 +1,7 @@
 /**
+ * @deprecated Since 0.5.0 the supported UI is the isolated run console. This file is
+ * retained only for historical compatibility and tests; do not add new behavior here.
+ *
  * Conversation-scoped switch for running workflows that are already finished.
  *
  * Recipes and products live in the user's workspace. This module only reads

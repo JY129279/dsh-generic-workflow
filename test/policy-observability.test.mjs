@@ -165,11 +165,12 @@ test('policy precedence: deny > ask > allow among matching rules and explicit st
   // Explicit step policies override only the fallback default.
   assert.equal(evaluateCommandPolicy({ commandPolicy: { default: 'deny', rules: [] } }, { id: 's', policy: 'allow' }, 'echo', ['ok']).decision, 'allow')
   assert.equal(evaluateCommandPolicy({ commandPolicy: { default: 'allow', rules: [] } }, { id: 's', policy: 'deny' }, 'echo', ['ok']).decision, 'deny')
-  // No new fields at all keeps the historical allow default.
-  assert.equal(evaluateCommandPolicy({}, { id: 's' }, 'echo', ['ok']).decision, 'allow')
+  // Omitted policy now asks; a raw document can still opt into allow explicitly.
+  assert.equal(evaluateCommandPolicy({}, { id: 's' }, 'echo', ['ok']).decision, 'ask')
+  assert.equal(evaluateCommandPolicy({ commandPolicy: { default: 'allow' } }, { id: 's' }, 'echo', ['ok']).decision, 'allow')
 })
 
-test('command policy validation is strict and defaults remain backward compatible', async (t) => {
+test('command policy validation is strict and an omitted policy defaults to ask', async (t) => {
   const workspace = await makeWorkspace(t, 'policy-validation-')
   const base = { steps: [{ id: 'think', type: 'agent', prompt: 'x' }] }
   const bad = [
@@ -189,12 +190,12 @@ test('command policy validation is strict and defaults remain backward compatibl
     })
   }
   // Generated recipes can set an explicit ask policy without a top-level block.
-  await writeWorkflow(workspace, 'ask-only', { steps: [{ id: 'run', type: 'command', command: [process.execPath, '-e', '0'], policy: 'ask' }, { id: 'think', type: 'agent', prompt: 'x' }] })
+  await writeWorkflow(workspace, 'ask-only', { steps: [{ id: 'run', type: 'command', command: [process.execPath, '-e', '0'], policy: 'ask' }, { id: 'think', type: 'agent', prompt: 'x' }] }, { trusted: false })
   const result = await startRun({ workspace, workflow: 'ask-only' })
   assert.equal(result.status, 'failed')
   assert.match(result.text, /COMMAND_APPROVAL_REQUIRED/)
   const saved = JSON.parse(await fs.readFile(path.join(workspace, '.generic-workflow', 'runs', result.runId, 'workflow.json'), 'utf8'))
-  assert.deepEqual(saved.commandPolicy, { default: 'allow', rules: [], configured: false })
+  assert.deepEqual(saved.commandPolicy, { default: 'ask', rules: [], configured: false })
 })
 
 test('remembered approval stores only exact-argv hashes; changed argv needs a fresh approval and missing session fails closed', async (t) => {
@@ -345,6 +346,7 @@ test('v0.1.x state without usage or commandPolicy fields remains readable, retry
   delete legacyState.agent.usage
   delete legacyState.usage.agent
   delete legacyState.usage.budget
+  delete legacyState.executionSnapshot
   await fs.writeFile(statePath, JSON.stringify(legacyState, null, 2), 'utf8')
   const legacyWorkflow = JSON.parse(await fs.readFile(snapshotPath, 'utf8'))
   delete legacyWorkflow.commandPolicy
@@ -354,7 +356,12 @@ test('v0.1.x state without usage or commandPolicy fields remains readable, retry
   assert.match(failedStatus.text, /COMMAND_FAILED/)
   assert.match(failedStatus.text, /\nagentUsage: unavailable \(not measured\)$/)
   await put(workspace, 'scripts/mark.mjs', "import fs from 'node:fs'; fs.writeFileSync(process.argv[2], 'legacy-ok')\n")
-  const retried = await retryRun({ workspace, runId: failed.runId })
+  // A persisted pre-policy run still resumes, but the new fail-closed default requires
+  // an explicit trust decision for its remaining command instead of silently allowing it.
+  const blocked = await retryRun({ workspace, runId: failed.runId })
+  assert.equal(blocked.status, 'failed')
+  assert.match(blocked.text, /COMMAND_APPROVAL_REQUIRED/)
+  const retried = await retryRun({ workspace, runId: failed.runId, pluginConfig: { commandPolicy: { default: 'allow' } } })
   assert.equal(retried.status, 'awaiting_agent')
   assert.match(retried.text, /Say legacy ok\./)
   const done = await submitRun({ workspace, runId: failed.runId, result: 'legacy answer' })

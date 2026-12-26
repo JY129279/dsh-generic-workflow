@@ -2,6 +2,12 @@
   "name": "digest",
   "version": 1,
   "description": "Collect local reading notes, extract a small facts file locally, ask the model only for a short digest body, then render final Markdown.",
+  "commandPolicy": {
+    "default": "ask",
+    "rules": [
+      { "decision": "allow", "executable": "node", "argsAll": ["scripts/analyze.mjs"] }
+    ]
+  },
   "inputs": {
     "title": {
       "type": "string",

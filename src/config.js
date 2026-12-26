@@ -2,7 +2,7 @@
 import { FlowError } from './errors.js'
 import { normalizeOutputSettings } from './outputs.js'
 
-export const PLUGIN_VERSION = '0.5.1'
+export const PLUGIN_VERSION = '0.6.0'
 export const PLUGIN_NAME = 'dsh-generic-workflow'
 export const COMMAND_DECISIONS = ['allow', 'ask', 'deny']
 export const SUBAGENT_MAX_COUNT_LIMIT = 4
@@ -11,7 +11,9 @@ export const USAGE_BUDGET_WARN_LIMIT = 100_000_000
 
 export function defaultPluginConfig() {
   return {
-    commandPolicy: { default: 'allow', dangerousRules: false },
+    // Fail closed for commands that a recipe has not explicitly trusted. Existing
+    // recipes can opt into the old permissive default with commandPolicy.default:"allow".
+    commandPolicy: { default: 'ask', dangerousRules: false },
     // Subagents are off by default. maxCount counts actual provider invocations,
     // including retries, so 2 leaves room for one retry of a single subagent step.
     subagents: { enabled: false, maxCount: 2, maxConcurrency: 1 },
@@ -47,8 +49,8 @@ function integerIn(value, label, fallback, min, max) {
 
 /**
  * Normalize `config` passed to apply(ctx, config) or saved by the settings UI.
- * Missing sections/fields keep historical behavior: command allow, subagents
- * off, usage observation on, no budget warning.
+ * Missing sections/fields use safe defaults: commands ask, subagents off, usage
+ * observation on, no budget warning. Command allow is now an explicit opt-in.
  */
 export function normalizePluginConfig(raw) {
   if (raw === undefined) return defaultPluginConfig()

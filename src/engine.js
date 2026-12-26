@@ -29,6 +29,8 @@ export const DEFAULT_MAX_BYTES = 4096
 export const MIN_MAX_BYTES = 256
 export const MAX_MAX_BYTES = 65_536
 export const RUNS_REL = '.generic-workflow/runs'
+export const EXECUTION_INPUTS_DIR = 'execution-inputs'
+export const EXECUTION_MANIFEST = 'execution-inputs.json'
 
 const MAX_CAPTURE_BYTES = 4 * 1024 * 1024
 const MAX_COLLECT_TOTAL_BYTES = 64 * 1024 * 1024
@@ -430,6 +432,93 @@ async function readWorkflowTemplate(workflowDir, relative, label) {
   if (stat.size > MAX_TEMPLATE_BYTES) throw new FlowError('TEMPLATE_TOO_LARGE', `${label} exceeds ${MAX_TEMPLATE_BYTES} bytes`)
   const text = await fs.readFile(located.absolute, 'utf8')
   return { text, bytes: stat.size }
+}
+
+/**
+ * Copy every file-backed template the engine itself will read into the run directory.
+ * Command executables and the scripts they load are deliberately outside this snapshot.
+ */
+async function freezeExecutionInputs(loaded, runDir, workflowText) {
+  const files = []
+  for (const step of loaded.workflow.steps) {
+    const ref = step.type === 'render'
+      ? { field: 'template', kind: 'render.template', relative: step.template }
+      : step.type === 'agent' && step.promptFile !== undefined
+        ? { field: 'promptFile', kind: 'agent.promptFile', relative: step.promptFile }
+        : null
+    if (!ref) continue
+    const template = await readWorkflowTemplate(loaded.workflowDir, ref.relative, `steps.${step.id}.${ref.field}`)
+    const storedAs = `${EXECUTION_INPUTS_DIR}/${ref.relative}`
+    await writeRunText(runDir, storedAs, template.text, `frozen steps.${step.id}.${ref.field}`)
+    files.push({
+      field: `steps.${step.id}.${ref.field}`, kind: ref.kind, source: ref.relative,
+      storedAs, bytes: utf8Bytes(template.text), sha256: sha256(template.text),
+    })
+  }
+  const externalCommands = loaded.workflow.steps.filter(step => step.type === 'command').map(step => ({
+    stepId: step.id, executable: step.command[0], argv: [...step.command],
+  }))
+  const manifest = {
+    schemaVersion: 1,
+    mode: 'frozen-engine-inputs',
+    recipe: {
+      path: 'workflow.json', source: `.generic-workflow/workflows/${loaded.workflow.name}.json`,
+      originalSha256: loaded.sha256, normalizedSha256: sha256(workflowText),
+    },
+    files,
+    externalCommands,
+    notFrozen: 'Command executables, scripts loaded by commands, dependencies and files read at runtime (including collect sources) are not frozen. Pin executable versions and script contents yourself; changing them can change retry results.',
+  }
+  const raw = `${JSON.stringify(manifest, null, 2)}\n`
+  await writeRunText(runDir, EXECUTION_MANIFEST, raw, 'execution input manifest')
+  return { ...manifest, manifestSha256: sha256(raw) }
+}
+
+/**
+ * Verify the frozen manifest before resume/retry. Legacy runs without a manifest return
+ * null and keep their historical workspace-relative template behavior.
+ */
+async function verifiedFrozenWorkflowDir(state, runDir) {
+  const snapshot = state.executionSnapshot
+  if (snapshot === undefined) return null
+  if (snapshot?.schemaVersion !== 1 || snapshot?.mode !== 'frozen-engine-inputs' || !Array.isArray(snapshot.files) || !/^[a-f0-9]{64}$/.test(snapshot.manifestSha256 ?? '')) {
+    throw new FlowError('STATE_CORRUPT', 'execution input manifest reference is malformed')
+  }
+  const rawManifest = await readRunText(runDir, EXECUTION_MANIFEST, 'execution input manifest')
+  if (sha256(rawManifest) !== snapshot.manifestSha256) throw new FlowError('EXECUTION_SNAPSHOT_TAMPERED', 'execution input manifest changed after the run was frozen')
+  let manifest
+  try {
+    manifest = JSON.parse(rawManifest)
+  } catch {
+    throw new FlowError('STATE_CORRUPT', 'execution input manifest is not valid JSON')
+  }
+  const recipeText = await readRunText(runDir, 'workflow.json', 'workflow snapshot')
+  if (manifest?.schemaVersion !== 1 || manifest?.mode !== 'frozen-engine-inputs'
+    || manifest?.recipe?.normalizedSha256 !== sha256(recipeText)
+    || manifest?.recipe?.originalSha256 !== state.workflowSha256) {
+    throw new FlowError('EXECUTION_SNAPSHOT_TAMPERED', 'the frozen workflow snapshot does not match its execution input manifest')
+  }
+  for (const file of manifest.files) {
+    if (typeof file?.storedAs !== 'string' || !file.storedAs.startsWith(`${EXECUTION_INPUTS_DIR}/`) || !/^[a-f0-9]{64}$/.test(file?.sha256 ?? '')) {
+      throw new FlowError('STATE_CORRUPT', 'execution input manifest contains an invalid frozen file entry')
+    }
+    const located = await realExistingInside(runDir, file.storedAs, `frozen ${file.field ?? 'template'}`)
+    const bytes = await fs.readFile(located.absolute)
+    if (bytes.byteLength !== file.bytes || createHash('sha256').update(bytes).digest('hex') !== file.sha256) {
+      throw new FlowError('EXECUTION_SNAPSHOT_TAMPERED', `frozen ${file.field ?? file.source ?? 'template'} no longer matches the hash recorded when the run started`)
+    }
+  }
+  return path.join(runDir, EXECUTION_INPUTS_DIR)
+}
+
+function executionSnapshotSummary(state) {
+  const snapshot = state.executionSnapshot
+  if (snapshot === undefined) return 'snapshot: legacy run, no frozen-input manifest recorded'
+  if (snapshot?.mode !== 'frozen-engine-inputs' || !Array.isArray(snapshot.files)) return 'snapshot: unavailable (invalid manifest reference)'
+  const commands = Array.isArray(snapshot.externalCommands) && snapshot.externalCommands.length > 0
+    ? ` [${snapshot.externalCommands.map(item => item.stepId).join(',')}]`
+    : ''
+  return `snapshot: recipe+${snapshot.files.length} engine files frozen; external scripts NOT frozen${commands}`
 }
 
 async function collectStep(step, context) {
@@ -1198,6 +1287,13 @@ function previewText(fullText, maxBytes, fullAt) {
   return truncateUtf8(fullText, Math.max(0, maxBytes), { fullAt })
 }
 
+// Snapshot provenance is useful only when it does not crowd out the bounded body and
+// its "full text at…" marker. At very small caps keep the actionable content first.
+function headerWithSnapshot(state, baseHeader, maxBytes, reserveBytes = 192) {
+  const withSnapshot = `${baseHeader}${executionSnapshotSummary(state)}\n`
+  return utf8Bytes(withSnapshot) + reserveBytes <= maxBytes ? withSnapshot : baseHeader
+}
+
 async function formatAwaiting(state, runDir, workspace, maxBytes) {
   const step = state.steps.find((item) => item.type === 'agent')
   const relative = step?.metrics?.promptPath ?? 'agent-prompt.md'
@@ -1205,7 +1301,8 @@ async function formatAwaiting(state, runDir, workspace, maxBytes) {
   // The recipe's agent-step cap applies even when the caller allows a larger
   // tool result. Only the stricter of the two limits is surfaced to the model.
   const effectiveMax = Math.min(maxBytes, step?.maxBytes ?? maxBytes)
-  const header = `status: awaiting_agent\nrunId: ${state.runId}\nnext: Complete the prompt below, then call generic_workflow with action "submit", this runId, and result.\n---\n`
+  const baseHeader = `status: awaiting_agent\nrunId: ${state.runId}\nnext: Complete the prompt below, then call generic_workflow with action "submit", this runId, and result.\n`
+  const header = `${headerWithSnapshot(state, baseHeader, effectiveMax)}---\n`
   if (utf8Bytes(header) >= effectiveMax) {
     const compact = truncateUtf8(`${header}${full}`, effectiveMax, { fullAt: `${RUNS_REL}/${state.runId}/${relative}` })
     return { text: compact.text, truncated: true }
@@ -1228,6 +1325,7 @@ async function formatCompleted(state, runDir, workspace, maxBytes, note) {
   const workspaceRelative = `${RUNS_REL}/${state.runId}/${outputRel}`
   let header = `status: completed\nrunId: ${state.runId}\nnext: none\noutput: ${workspaceRelative}\n`
   if (note) header += `note: ${note}\n`
+  header = headerWithSnapshot(state, header, maxBytes)
   header += '---\n'
   const budget = maxBytes - utf8Bytes(header)
   if (budget <= 0) {
@@ -1244,7 +1342,7 @@ async function formatFailed(state, runDir, workspace, maxBytes) {
   const safeMessage = redactText(String(info.message ?? 'step failed')).replace(/[\r\n]+/g, ' ').trim()
   const compactMessage = sliceUtf8(safeMessage, 320)
   const stateRelative = `${RUNS_REL}/${state.runId}/state.json`
-  let header = `status: failed\nrunId: ${state.runId}\nfailedStep: ${info.stepId ?? 'unknown'}\nerror: ${info.code}: ${compactMessage}\n`
+  let header = `status: failed\nrunId: ${state.runId}\n${executionSnapshotSummary(state)}\nfailedStep: ${info.stepId ?? 'unknown'}\nerror: ${info.code}: ${compactMessage}\n`
   header += `next: Fix the cause, then call generic_workflow with action "retry" and this runId. Completed steps are kept.\n`
   const logPaths = []
   if (record?.stdoutLog) logPaths.push(`${RUNS_REL}/${state.runId}/${record.stdoutLog}`)
@@ -1363,14 +1461,18 @@ export async function startRun(options = {}) {
   const loaded = await readWorkflowFile(workspace, options.workflow)
   const { values, secrets } = resolveInputs(loaded.workflow.inputs, options.inputs)
   const { runId, runDir } = await newRunDir(workspace)
+  const workflowText = `${JSON.stringify(loaded.workflow, null, 2)}\n`
+  const frozenWorkflowDir = path.join(runDir, EXECUTION_INPUTS_DIR)
+  await writeRunText(runDir, 'workflow.json', workflowText, 'workflow snapshot')
+  const executionSnapshot = await freezeExecutionInputs(loaded, runDir, workflowText)
   const state = initialState(runId, loaded, values)
-  await writeRunText(runDir, 'workflow.json', `${JSON.stringify(loaded.workflow, null, 2)}\n`, 'workflow snapshot')
+  state.executionSnapshot = executionSnapshot
   await writeState(runDir, state)
   return withRunLock(runDir, async () => {
     // A new run cannot have a prior lock holder; the lock still covers the
     // whole pipeline uniformly and protects against accidental concurrent calls.
     const fresh = await readState(runDir)
-    await advance(fresh, loaded, loaded.workflowDir, runDir, workspace, secrets, options.signal, { ...options, pluginConfig })
+    await advance(fresh, loaded, frozenWorkflowDir, runDir, workspace, secrets, options.signal, { ...options, pluginConfig })
     return finishCall(fresh, runDir, workspace, maxBytes, 'start')
   })
 }
@@ -1408,6 +1510,8 @@ export async function submitRun(options = {}) {
     }
     const workflow = normalizeWorkflow(parsed, { expectedName: state.workflow })
     const secrets = secretsFor(workflow, state)
+    // Verify frozen inputs before writing the submitted answer or moving durable state.
+    const workflowDir = (await verifiedFrozenWorkflowDir(state, runDir)) ?? path.join(workspace, '.generic-workflow', 'workflows')
     await writeRunText(runDir, 'agent-result.md', options.result, 'agent result')
     state.agent.submitted = true
     state.agent.submittedAt = now()
@@ -1420,9 +1524,8 @@ export async function submitRun(options = {}) {
     await finalizeAgentUsage(state, options)
     state.status = 'running'
     await writeState(runDir, state)
-    // workflow.json already stores the normalized workflow. Its templates and
-    // command scripts are read from the workspace at resume time.
-    const workflowDir = path.join(workspace, '.generic-workflow', 'workflows')
+    // Resume uses the verified template/prompt snapshot computed above. Legacy runs
+    // without a manifest keep the historical workspace-relative behavior.
     await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secrets, options.signal, { ...options, pluginConfig })
     return finishCall(state, runDir, workspace, maxBytes, 'submit')
   })
@@ -1464,6 +1567,7 @@ export async function retryRun(options = {}) {
     }
     const workflow = normalizeWorkflow(parsed, { expectedName: state.workflow })
     const secrets = secretsFor(workflow, state)
+    const workflowDir = (await verifiedFrozenWorkflowDir(state, runDir)) ?? path.join(workspace, '.generic-workflow', 'workflows')
     if (publishOnly) {
       state.status = 'running'
       state.error = null
@@ -1481,7 +1585,6 @@ export async function retryRun(options = {}) {
     state.status = 'running'
     delete state.completedAt
     await writeState(runDir, state)
-    const workflowDir = path.join(workspace, '.generic-workflow', 'workflows')
     if (state.agent.submitted && state.agent.usage?.status === 'measuring') await finalizeAgentUsage(state, options)
     await advance(state, { workflow, sha256: state.workflowSha256 }, workflowDir, runDir, workspace, secrets, options.signal, { ...options, pluginConfig })
     return finishCall(state, runDir, workspace, maxBytes, 'retry')
@@ -1592,7 +1695,7 @@ export async function inspectRunTrace({ workspace: workspaceInput, runId, maxByt
     secrets = secretsFor(snapshot, state)
   } catch { /* previews are still redacted for recognizable credential shapes */ }
   const nowMs = Date.now()
-  const lines = [`status: ok`, `runStatus: ${state.status}`, `runId: ${state.runId}`, `workflow: ${state.workflow}`, `createdAt: ${state.createdAt}`, `updatedAt: ${state.updatedAt}`, agentUsageSummary(state), 'steps:']
+  const lines = [`status: ok`, `runStatus: ${state.status}`, `runId: ${state.runId}`, `workflow: ${state.workflow}`, `createdAt: ${state.createdAt}`, `updatedAt: ${state.updatedAt}`, agentUsageSummary(state), executionSnapshotSummary(state), 'steps:']
   for (let index = 0; index < state.steps.length; index++) {
     const record = state.steps[index]
     const m = record.metrics ?? {}

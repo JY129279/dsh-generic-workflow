@@ -12,7 +12,7 @@ import { makeWorkspace, projectRoot, readJsonFile, readText, writeWorkflow } fro
 
 test('plugin config defaults and strict validation preserve 0.2 behavior while exposing real safety/usage switches', () => {
   assert.deepEqual(normalizePluginConfig(undefined), {
-    commandPolicy: { default: 'allow', dangerousRules: false },
+    commandPolicy: { default: 'ask', dangerousRules: false },
     subagents: { enabled: false, maxCount: 2, maxConcurrency: 1 },
     usage: { observe: true, budgetWarnTokens: null },
     outputs: { enabled: false, root: '.generic-workflow/runs', template: '{{runId}}', overwrite: 'error' },
@@ -57,10 +57,10 @@ test('plugin command defaults and dangerous rules actually feed policy evaluatio
     assert.equal(verdict.decision, 'deny', `${exe} ${args.join(' ')}`)
     assert.match(verdict.source, /pluginConfig\.dangerousRules/)
   }
-  assert.equal(evaluateCommandPolicy({}, { id: 'x' }, 'rm', ['-rf', 'x'], { dangerousRules: false }).decision, 'allow')
+  assert.equal(evaluateCommandPolicy({}, { id: 'x' }, 'rm', ['-rf', 'x'], { dangerousRules: false }).decision, 'ask')
 
   const workspace = await makeWorkspace(t, 'config-engine-')
-  await writeWorkflow(workspace, 'echo', { steps: [{ id: 'run', type: 'command', command: [process.execPath], args: ['-e', "require('node:fs').writeFileSync('ran.txt','yes')"] }, { id: 'think', type: 'agent', prompt: 'x' }] })
+  await writeWorkflow(workspace, 'echo', { steps: [{ id: 'run', type: 'command', command: [process.execPath], args: ['-e', "require('node:fs').writeFileSync('ran.txt','yes')"] }, { id: 'think', type: 'agent', prompt: 'x' }] }, { trusted: false })
   const asked = await startRun({ workspace, workflow: 'echo', pluginConfig: { commandPolicy: { default: 'ask' } } })
   assert.equal(asked.status, 'failed')
   assert.match(asked.text, /COMMAND_APPROVAL_REQUIRED/)
@@ -69,7 +69,7 @@ test('plugin command defaults and dangerous rules actually feed policy evaluatio
   assert.equal(allowed.status, 'awaiting_agent')
   assert.equal(await readText(workspace, 'ran.txt'), 'yes')
 
-  await writeWorkflow(workspace, 'danger', { steps: [{ id: 'run', type: 'command', command: [process.execPath], args: ['-e', 'console.log(1)'] }, { id: 'think', type: 'agent', prompt: 'x' }] })
+  await writeWorkflow(workspace, 'danger', { steps: [{ id: 'run', type: 'command', command: [process.execPath], args: ['-e', 'console.log(1)'] }, { id: 'think', type: 'agent', prompt: 'x' }] }, { trusted: false })
   // ndoe is not a built-in pattern; use a copy/alias named rm.exe-like script is
   // unnecessary: the literal rule is tested above. This checks plugin default
   // deny reaches actual execution without spawning.
@@ -314,7 +314,7 @@ test('UI bridge: state -> validate/save via configEditor -> persisted config rea
     },
   }
   // Exercise the real 0.3.0 → 0.4.0 upgrade handshake even though this checkout is 0.4.0.
-  assert.equal(PLUGIN_VERSION, '0.5.1')
+  assert.equal(PLUGIN_VERSION, '0.6.0')
   const bridge = createUiBridge({ ctx, config: {}, fetchImpl, currentVersion: '0.3.0' })
   const initial = await bridge.getState()
   assert.equal(initial.ok, true)
@@ -438,7 +438,7 @@ test('registered authenticated routes expose only the scoped operations includin
   assert.equal(getResponse.status, 200)
   assert.equal(getResponse.headers.get('cache-control'), 'no-store')
   assert.equal(getResponse.headers.get('x-content-type-options'), 'nosniff')
-  assert.equal((await getResponse.json()).config.commandPolicy.default, 'allow')
+  assert.equal((await getResponse.json()).config.commandPolicy.default, 'ask')
 
   const postConfig = (body) => byPath[UI_ROUTES.config].fetch(new Request(`http://127.0.0.1${UI_ROUTES.config}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body }))
   const savedResponse = await postConfig(JSON.stringify({ config: { commandPolicy: { default: 'ask', dangerousRules: true } } }))

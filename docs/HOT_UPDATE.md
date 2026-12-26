@@ -1,8 +1,8 @@
-# 热更新与数据保护（0.4.0 引入，0.5.1 适用）
+# 热更新与数据保护（0.4.0 引入，适用于 0.5.1 与 0.6.0）
 
-本文说明 Generic Workflow 如何通过插件市场/DSH 原生路径热更新，以及为什么工作流配方和已生成产品不会被更新动作删改。更新协议由 0.4.0 引入，0.5.0/0.5.1 保留并继续发布同一浮动资产路线。
+本文说明 Generic Workflow 如何通过插件市场/DSH 原生路径热更新，以及为什么工作流配方和已生成产品不会被更新动作删改。更新协议由 0.4.0 引入，0.5.0/0.5.1/0.6.0 保留并继续发布同一浮动资产路线。
 
-> **最新公开状态（2026-12-25，Asia/Shanghai）**：GitHub 最新正式版为 [`v0.5.1`](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.5.1)，含修复后的源码、两个 tgz、校验和与 manifest。0.5.1 是补丁版：修复隔离子会话 `maxDepth` 并让启动失败/中断如实显示；包名、稳定资产名和数据边界不变。上游目录条目 `data/plugins/JY129279__dsh-generic-workflow.yml` 的 `tarball` 保持 `https://github.com/JY129279/dsh-generic-workflow/releases/latest/download/dsh-generic-workflow.tgz`；同步 0.5.1 中英介绍的 PR 为 [#26494](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26494)，是否已合并及线上文件内容以实际核验为准。npm registry 仍未发布；真实线上 dshmarket Apply/回滚仍未在本机实测。最新交接见仓库根目录 `MAINTENANCE_HANDOFF.md`。
+> **当前公开状态（2026-12-27，Asia/Shanghai）**：GitHub 最新正式版为 [`v0.6.0`](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.6.0)，含安全默认值与托管输入冻结修正后的源码、两个 tgz、校验和与 manifest；0.5.1 及其资产保留在原 Release。包名、稳定资产名和数据边界不变；上游目录条目 `data/plugins/JY129279__dsh-generic-workflow.yml` 的 `tarball` 仍为 `https://github.com/JY129279/dsh-generic-workflow/releases/latest/download/dsh-generic-workflow.tgz`。npm registry 仍未发布；真实线上 dshmarket Apply/回滚与 0.6.0 真机更新未在本机验收。下方验收记录属于历史版本。
 
 ## 两条互不替代的更新通道
 

@@ -29,8 +29,11 @@ export async function readJsonFile(file) {
   return JSON.parse(await fs.readFile(file, 'utf8'))
 }
 
-export async function writeWorkflow(workspace, name, definition) {
-  await put(workspace, `.generic-workflow/workflows/${name}.json`, `${JSON.stringify({ name, version: 1, ...definition }, null, 2)}\n`)
+// Test recipes that run commands describe a trusted fixture explicitly. Tests for the
+// fail-closed default pass { trusted: false } (or omit commandPolicy through put()).
+export async function writeWorkflow(workspace, name, definition, { trusted = true } = {}) {
+  const policy = trusted ? { commandPolicy: { default: 'allow', rules: [] } } : {}
+  await put(workspace, `.generic-workflow/workflows/${name}.json`, `${JSON.stringify({ name, version: 1, ...policy, ...definition }, null, 2)}\n`)
 }
 
 export async function readRunState(workspace, runId) {

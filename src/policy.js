@@ -52,7 +52,7 @@ function baseName(value) {
  * not an operating-system sandbox.
  */
 export function evaluateCommandPolicy(workflow, step, executable, args, pluginPolicy = {}) {
-  const cfg = workflow.commandPolicy ?? { default: 'allow', rules: [] }
+  const cfg = workflow.commandPolicy ?? { default: 'ask', rules: [], configured: false }
   const name = baseName(executable)
   const argv = args.map((arg) => String(arg).toLowerCase())
   const matches = []
@@ -81,16 +81,16 @@ export function evaluateCommandPolicy(workflow, step, executable, args, pluginPo
   const signals = [...matches]
   if (step.policy) signals.push({ decision: step.policy, source: `steps.${step.id}.policy`, reason: `step policy is ${step.policy}` })
   if (signals.length === 0) {
-    // New normalized recipes record whether commandPolicy was explicitly
-    // configured. Old/raw documents fall back to "explicit" when they carry
-    // any non-default signal, so 0.2 callers retain their exact behavior.
+    // Normalized recipes record whether commandPolicy was explicitly configured.
+    // Raw callers that spell out a default or any rule are also explicit: allowing
+    // commands now requires that opt-in, while an omitted policy asks the human.
     const recipeConfigured = typeof cfg.configured === 'boolean'
       ? cfg.configured
-      : ((cfg.rules?.length ?? 0) > 0 || (cfg.default !== undefined && cfg.default !== 'allow'))
+      : ((cfg.rules?.length ?? 0) > 0 || cfg.default !== undefined)
     if (!recipeConfigured && DECISIONS.includes(pluginPolicy?.default)) {
       return { decision: pluginPolicy.default, source: 'pluginConfig.commandPolicy.default', reason: `plugin settings default is ${pluginPolicy.default}` }
     }
-    const fallback = cfg.default ?? 'allow'
+    const fallback = cfg.default ?? 'ask'
     return { decision: fallback, source: 'commandPolicy.default', reason: `recipe default is ${fallback}` }
   }
   // Keep the earliest signal on ties, but let the strongest decision win.

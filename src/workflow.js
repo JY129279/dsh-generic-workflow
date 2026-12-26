@@ -27,7 +27,7 @@ const SCHEMA_KEYS = ['type', 'oneOf', 'properties', 'required', 'additionalPrope
 const SCHEMA_CONSTRAINT_KEYS = ['properties', 'required', 'additionalProperties', 'items', 'enum', 'const']
 
 const RESERVED_OUTPUT_ROOTS = new Set([
-  'state.json', 'lock.json', 'workflow.json', 'agent-prompt.md', 'agent-result.md', 'logs',
+  'state.json', 'lock.json', 'workflow.json', 'execution-inputs.json', 'execution-inputs', 'agent-prompt.md', 'agent-result.md', 'logs',
 ])
 
 function isRecord(value) {
@@ -277,13 +277,13 @@ export function normalizeWorkflow(raw, { expectedName } = {}) {
   }
 }
 
-/** Optional command guardrails. Missing config means the historical `allow` default. */
+/** Optional command guardrails. Missing config means commands ask; `allow` must be explicit. */
 export function validateCommandPolicy(raw) {
-  if (raw === undefined) return { default: 'allow', rules: [], configured: false }
+  if (raw === undefined) return { default: 'ask', rules: [], configured: false }
   if (!isRecord(raw)) throw invalid('commandPolicy must be an object')
   allowedKeys(raw, ['default', 'rules', 'configured'], 'commandPolicy')
   if (raw.configured !== undefined && typeof raw.configured !== 'boolean') throw invalid('commandPolicy.configured must be boolean when present')
-  const decision = raw.default ?? 'allow'
+  const decision = raw.default ?? 'ask'
   if (!['allow', 'ask', 'deny'].includes(decision)) throw invalid('commandPolicy.default must be "allow", "ask" or "deny"')
   if (raw.rules === undefined) return { default: decision, rules: [], configured: raw.configured ?? true }
   if (!Array.isArray(raw.rules)) throw invalid('commandPolicy.rules must be an array')
