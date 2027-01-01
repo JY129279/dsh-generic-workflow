@@ -1,7 +1,7 @@
 /**
  * Generic Workflow browser half.
  *
- * Plain window.__ModuleLoader__ factory, matching installed DSH 0.3.x Client
+ * Plain window.__ModuleLoader__ factory, matching installed DSH 0.4.x Client
  * plugins. It registers one page in `plugins.bundle.config` keyed by this
  * bundle's package name and talks only to the plugin's authenticated Host API.
  * React comes from the host module table; no external module is imported.

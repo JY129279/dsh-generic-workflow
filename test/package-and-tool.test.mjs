@@ -12,14 +12,14 @@ const exampleWorkspace = fileURLToPath(new URL('../examples/reading-digest/', im
 test('bundle manifest, Cordis patch, locale metadata, detail document, and original artwork are well formed', async () => {
   const pkg = await readJsonFile(path.join(projectRoot, 'package.json'))
   assert.equal(pkg.name, 'dsh-generic-workflow')
-  assert.equal(pkg.version, '0.7.0')
+  assert.equal(pkg.version, '0.8.0')
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.exports['.'], './index.js')
   assert.equal(pkg.exports['./locale/*.json'], './locale/*.json')
   assert.equal(pkg.exports['./icon'], './icon.svg')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
-  assert.equal(pkg.engines.dsh, '^0.3.0-rc.2')
+  assert.equal(pkg.engines.dsh, '^0.4.0-rc.2')
   assert.equal(pkg.dependencies, undefined, 'MVP has no runtime dependencies')
   await assert.rejects(fs.access(path.join(projectRoot, 'node_modules')), { code: 'ENOENT' })
   for (const required of ['index.js', 'src', 'cordis.patch.yml', 'locale/*.json', 'docs', 'icon.svg', 'scripts/workflow-cli.mjs', 'examples/demo.mjs', 'examples/command-policy', 'examples/reading-digest/.generic-workflow/workflows', 'examples/reading-digest/notes', 'examples/reading-digest/scripts', 'README.md', 'CHANGELOG.md', 'LICENSE']) {

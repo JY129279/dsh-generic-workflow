@@ -1,6 +1,6 @@
 {
   "name": "dsh-generic-workflow",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "A DeepSeek Harness local serial workflow runner with ask-by-default command approval, snapshot verification for engine-managed templates, a single-line Run/Cancel console with per-command human approval, isolated native-agent execution and hot updates that preserve workspace recipes and products. Commands run directly only after an explicit trusted allow or after a human approves that exact invocation; recipes and engine-managed templates are frozen and external scripts remain unfrozen.",
   "license": "MIT",
   "author": "Generic Workflow contributors",
@@ -39,7 +39,7 @@
     "LICENSE"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.2",
+    "dsh": "^0.4.0-rc.2",
     "node": ">=20"
   },
     "dsh": {

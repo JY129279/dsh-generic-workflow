@@ -2,9 +2,9 @@
 
 一个 DeepSeek Harness（DSH）本地串行工作流运行器：确定性步骤在工作区执行，唯一的主 `agent` 步骤负责需要模型判断或创作的部分。它适合步骤已经明确的本地材料处理，不是通用自动化平台、操作系统沙箱或任意任务编排系统。
 
-> 当前最新正式版 **0.7.0**。这是零运行时 npm 依赖、默认恰好一个主 agent 步骤的本地串行工作流运行器，保留旧配方、运行产物与热更新路径。命令默认仍是人工批准 `ask`，只有可信配方显式 `allow` 才直接执行；新 run 快照规范化配方与引擎读取的模板，提交/重试前校验摘要，并明确披露未冻结的外部脚本。**输入框上方的单行运行控制台**仅在当前工作区有结构完整的已完成配方时出现，提供配方选择、悬停说明、▶ 运行、■ 取消、进度与产品展示；**0.7.0 起，点运行后遇到 `ask` 命令会在控制台内停下来，由你逐条选择“批准一次”或“拒绝”**，批准不记入配方或会话记忆，取消也不会补跑。隔离子智能体不向主对话注入提示、输出或完成通知。完整行为见下文；历史真机验收属于对应版本，不代替 0.7.0 的实机验收。
+> 当前最新正式版 **0.8.0**。这是零运行时 npm 依赖、默认恰好一个主 agent 步骤的本地串行工作流运行器，保留旧配方、运行产物与热更新路径。命令默认仍是人工批准 `ask`，只有可信配方显式 `allow` 才直接执行；新 run 快照规范化配方与引擎读取的模板，提交/重试前校验摘要，并明确披露未冻结的外部脚本。**输入框上方的单行运行控制台**仅在当前工作区有结构完整的已完成配方时出现，提供配方选择、悬停说明、▶ 运行、■ 取消、进度与产品展示；**0.7.0 起，点运行后遇到 `ask` 命令会在控制台内停下来，由你逐条选择“批准一次”或“拒绝”**，批准不记入配方或会话记忆，取消也不会补跑。隔离子智能体不向主对话注入提示、输出或完成通知。**0.8.0 适配 DSH 0.4.0-rc.2：子代理不再使用 `outputSchema` 结构化返回，改为从最终助手文本解析 JSON 后校验。** 完整行为见下文；历史真机验收属于对应版本，不代替 0.8.0 的实机验收。
 
-> **0.7.0 发布边界：** `commandPolicy` 缺失时默认 `ask`。输入框上方的运行控制台对模型步骤前后的直接命令都提供逐命令人工审批；普通 DSH 工具调用没有交互审批界面，遇到未批准命令仍 fail closed，可用随包 CLI 或注入审批回调。新 run 冻结规范化配方、`render.template`、`agent.promptFile` 并在提交/重试前校验；命令可执行文件、脚本、依赖、运行时读取的数据与子代理内部行为**不在冻结范围**，需要自行固定版本或校验哈希。结果会披露冻结范围与未冻结的外部脚本；极小 `maxBytes` 可能省略披露行，完整记录见 `state.json` 与 `execution-inputs.json`。旧 `chat-mode` 入口已弃用，仅保留兼容测试。
+> **0.8.0 发布边界：** `commandPolicy` 缺失时默认 `ask`。输入框上方的运行控制台对模型步骤前后的直接命令都提供逐命令人工审批；普通 DSH 工具调用没有交互审批界面，遇到未批准命令仍 fail closed，可用随包 CLI 或注入审批回调。新 run 冻结规范化配方、`render.template`、`agent.promptFile` 并在提交/重试前校验；命令可执行文件、脚本、依赖、运行时读取的数据与子代理内部行为**不在冻结范围**，需要自行固定版本或校验哈希。结果会披露冻结范围与未冻结的外部脚本；极小 `maxBytes` 可能省略披露行，完整记录见 `state.json` 与 `execution-inputs.json`。旧 `chat-mode` 入口已弃用，仅保留兼容测试。
 
 
 ![Generic Workflow 示意图：厚重的本地资料经确定性漏斗变成一张小提示卡，只为模型判断暂停，随后生成并保存结果](docs/preview.svg)
@@ -38,17 +38,17 @@ AI 的推荐工作流、最少提问模板和配方约定见 [`docs/AI_AUTHORING
 
 ## 安装与运行
 
-需要 DeepSeek Harness `0.3.x`（当前在 `0.3.0-rc.2` 上核对真实 API）和 Node.js `>=20`。运行时只用 Node 内置模块，`dependencies` 为空，不需要构建、API Key、数据库或额外服务。
+需要 DeepSeek Harness `0.4.0-rc.2` 和 Node.js `>=20`。运行时只用 Node 内置模块，`dependencies` 为空，不需要构建、API Key、数据库或额外服务。
 
 - **DSH 插件管理**：在插件页选择本地目录，或让 `plugin_manager` 的 `install_bundle` 指向本仓库目录。
 - **GitHub 源码**：`dsh plugin --profile <你的profile> add github:JY129279/dsh-generic-workflow`。
-- **预构建包与更新包**：GitHub 已发布 [v0.7.0](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.7.0)，提供运行控制台内的逐命令人工审批、默认 `ask`、引擎托管模板冻结与如实披露。安装或升级到该 Release：
+- **预构建包与更新包**：GitHub 已发布 [v0.8.0](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.8.0)，适配 DSH 0.4.0-rc.2 的子代理返回协议。安装或升级到该 Release：
 
   ```sh
-  dsh plugin --profile <你的profile> add https://github.com/JY129279/dsh-generic-workflow/releases/download/v0.7.0/dsh-generic-workflow-0.7.0.tgz
+  dsh plugin --profile <你的profile> add https://github.com/JY129279/dsh-generic-workflow/releases/download/v0.8.0/dsh-generic-workflow-0.8.0.tgz
   ```
 
-  已发布资产为 `dsh-generic-workflow-0.7.0.tgz`、同字节浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`。**npm registry 包 `dsh-generic-workflow` 未发布**；市场目录继续使用 `releases/latest/download/dsh-generic-workflow.tgz` 浮动资产，旧客户端缓存可能需要刷新或重启（[`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)）。本地产物 `release/` 被忽略，不进插件包。
+  已发布资产为 `dsh-generic-workflow-0.8.0.tgz`、同字节浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`。**npm registry 包 `dsh-generic-workflow` 未发布**；市场目录继续使用 `releases/latest/download/dsh-generic-workflow.tgz` 浮动资产，旧客户端缓存可能需要刷新或重启（[`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)）。本地产物 `release/` 被忽略，不进插件包。
 
 安装后只注册一个模型工具 `generic_workflow`，并在 DSH 插件详情页的 **Plugins → 已安装 → Generic Workflow** 内提供真实设置/管理页，在对话输入框上方提供上述条件显示的单行运行控制台。`sessionProjections` 是**可选** usage 来源，不是加载硬依赖。
 
@@ -222,8 +222,8 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 - 插件设置默认 `subagents.enabled=false`；旧配方仍恰好一个 `agent` 步骤，不受影响。含 `subagent` 的配方还必须显式声明顶层 `"subagents":{"maxCount":1..4,"maxConcurrency":1..2}`，否则校验失败。主 `agent` 仍恰好一个。
 - 插件设置与配方**共同限制**：`effectiveMaxCount=min(recipe, plugin)`，并发同理。MVP **串行执行**，实际同时最多一个子任务；`maxCount` 计算真实启动次数，失败/超时/无效输出的尝试和 retry 也消耗额度，达到上限明确 `SUBAGENT_LIMIT_REACHED`。插件默认 `maxCount=2` 给单个子任务留一次 retry 余量。
-- `subagent` 步骤支持 `task` 模板、`context` 文件、`outputSchema`（必填 object-rooted JSON Schema）以及 `maxBytes`（默认 1024，256..8192）、`timeoutMs`（默认 120000）。Schema 仅接受安装的 DSH 0.3 `assertObjectJsonSchema` 真正支持的 `type/oneOf/properties/required/additionalProperties/items/enum/const` + annotations；镜像里设计稿的 `maxLength` 不被 DSH 支持，会报错而不是假称生效。
-- DSH Host 工具调用通过真实 `ctx.subagents.startActivation({provider:'spawn', parent:exec.agent, prompt:[…], signal, delivery:'caller', outputSchema, maxDepth:1})` 启动新会话、无主对话历史、无父完成通知的子代理。只读取 `result.structured`，引擎再按 schema 校验并序列化，超过 `maxBytes` 失败；child transcript/普通文本/reasoning 永不回传或落盘到主结果。结果保存为 `subagent-<id>.json`，后续模板可用 `{{steps.<id>.text}}` 或 `{{steps.<id>.structured}}`。
+- `subagent` 步骤支持 `task` 模板、`context` 文件、`outputSchema`（必填 object-rooted JSON Schema）以及 `maxBytes`（默认 1024，256..8192）、`timeoutMs`（默认 120000）。Schema 仅接受本插件校验器支持的 `type/oneOf/properties/required/additionalProperties/items/enum/const` + annotations；`maxLength` 会报错而不是假称生效。
+- DSH Host 工具调用通过真实 `ctx.subagents.startActivation({provider:'spawn', parent:exec.agent, prompt:[…], signal, delivery:'caller', maxDepth:1})` 启动新会话、无主对话历史、无父完成通知的子代理。0.8.0 起提示词末尾附上“只返回一个符合 outputSchema 的 JSON 值”；子代理结束后从 `result.output` 的最终助手文本解析 JSON（容忍思考段与 Markdown 围栏），引擎按 schema 校验并序列化，解析失败、不合 schema 或超过 `maxBytes` 都失败；child transcript 永不原样回传或落盘到主结果。结果保存为 `subagent-<id>.json`，后续模板可用 `{{steps.<id>.text}}` 或 `{{steps.<id>.structured}}`。
 - 失败、超时、无效 schema、超过上限分别有可操作错误码；`retry` 只重跑失败步骤并在额度允许时再次调用。native `spawn` provider、服务或回调缺失时明确 `SUBAGENTS_UNAVAILABLE`，独立 CLI 不做假 native 调用。纯引擎接受注入的 `runSubagent(request)`，自动测试覆盖完整成功/失败/超时/额度链。
 - subagent usage 尽量读取子会话自己的 `tokenUsage`，存到 `step.subagentUsage` 和 `state.usage.subagents`；读不到就 `reported:false / unavailable`，绝不用父会话 usage 冒充。
 
@@ -351,7 +351,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 ## 验证与开发
 
-`npm test` 使用 `node:test`，不访问网络、无需安装依赖。当前 **0.7.0 共 76 项通过**：在 0.6.0 的 75 项基础上新增运行控制台前置/后置命令的逐条人工批准、拒绝、取消、脱敏 argv、一次性决定不落盘，以及审批区提交锁定与双语提示等回归。`npm run check` 通过，离线 demo 与 benchmark 可运行。0.7.0 的验证为自动测试与离线检查，未执行真实浏览器点击、真实模型端到端或正式渠道热更新验收；历史实机边界见 `CHANGELOG.md` 0.5.1 与 [`docs/RUN_CONSOLE.md`](docs/RUN_CONSOLE.md)。
+`npm test` 使用 `node:test`，不访问网络、无需安装依赖。当前 **0.8.0 共 76 项通过**：原生子代理与运行控制台替身改用 0.4 的 `result.output` 文本并断言激活请求不再携带 `outputSchema`。`npm run check` 通过，离线 demo 与 benchmark 可运行。0.8.0 的验证为自动测试与离线检查，未执行真实浏览器点击、真实模型端到端或正式渠道热更新验收；历史实机边界见 `CHANGELOG.md` 0.5.1 与 [`docs/RUN_CONSOLE.md`](docs/RUN_CONSOLE.md)。
 
 核心文件：
 
@@ -365,7 +365,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 | `src/tool.js` | 原始 `ToolDefinition`、AI-first description、9 actions（新增只读 outputs）、help 文本、可选 DSH usage 读取、native subagent 回调注入与有界错误结果；不导入 DSH 内部包。 |
 | `src/engine.js` | 状态机、策略/审批调用、collect/command/render/write/agent/subagent 执行、完成产物登记/发布/仅发布重试、受控预览、usage 快照/分账、锁、落盘、恢复、lint、inspect、outputs。 |
 | `src/outputs.js` | 输出设置严格校验、命名模板（UTC tokens）、防越界/符号链接发布、三种重名策略、发布副本脱敏、失败清理。 |
-| `src/native-subagent.js` | DSH `ctx.subagents.startActivation(spawn, caller, outputSchema, maxDepth:1)` 薄适配器，仅回传 structured + best-effort child usage；`maxDepth:1` 允许直接子会话并拒绝深度 2 的递归。 |
+| `src/native-subagent.js` | DSH `ctx.subagents.startActivation(spawn, caller, maxDepth:1)` 薄适配器：提示词附 JSON 指令，从最终助手文本解析 JSON 为内部 `structured`，并回传 best-effort child usage；`maxDepth:1` 允许直接子会话并拒绝深度 2 的递归。 |
 | `src/policy.js` | 简单规则求值、内置危险规则、精确调用指纹、会话审批哈希读写（不存明文 argv）。 |
 | `src/workflow.js` | 配方/输入/`commandPolicy`/`subagents`/结构化输出 schema 严格校验与默认值。 |
 | `src/updater.js` | 公开 GitHub Release 检查、SemVer、安全分类与 DSH 原生 registry 更新委托。 |
@@ -382,7 +382,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 | `docs/HOT_UPDATE.md` | 两条更新通道、dshmarket 真实目录/资产前提、数据不丢失边界与实测范围。 |
 | `scripts/release-pack.mjs` | 本地生成 `release/` 两个 tgz、SHA256SUMS 与 release-manifest；不 push/publish。 |
 
-## 已知局限（0.7.0）
+## 已知局限（0.8.0）
 
 - 默认仍恰好一个主 `agent`；可选 `subagent` 仅在插件设置开启且配方显式声明 `subagents` 后允许。MVP 串行、每配方最多 4 个 subagent 步骤/实际调用（含 retry 尝试），没有并行子任务队列、递归委托、自动模型重试或多代理框架。预算只有提醒，不拦截。
 - subagent 的真实 native 调用只在 DSH Host 工具或由 Host 承载的运行控制台中可用；独立 CLI 或未注入回调的纯引擎调用会明确失败。0.5.1 的 live 验收已让真实模型完成运行控制台的隔离子 `agent` 步骤；`generic_workflow` 的独立 `subagent` action、native 子 usage 数值、预算提醒与真实计费对照仍主要由 fake provider/callback、安装源码核对和离线测试覆盖；native 子 usage 若在结果结算时已回收则明确 unavailable。
@@ -391,7 +391,7 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 - 最终文件仅登记成功的 render/write（`final` 非 false）或 agent-only 的 `agent-result.md`；命令直接创建的文件/日志不会自动成为最终交付物。发布只支持工作区相对目标，不支持把产物写到工作区外绝对路径；只处理 UTF-8 文本最终文件。发布副本脱敏依赖声明 secret 和模式识别，不覆盖任意编码/自定义秘密。`replace` 覆盖同名生成文件且无法回滚被覆盖内容；新目录发布中途失败会清理本次写入。旧运行产物保持历史行为，不会追溯脱敏。
 - command policy 是简单 basename/argv 字面子串规则，可被可信脚本内部行为绕过；它只守 recipe 直接调用。参数子串 allow/deny 可能误报，不解析 `bash -c`、PowerShell、cmd 或脚本内容；不做 shell 语法分析。
 - 普通 DSH 工具无交互审批 UI；`ask` 可由随包 CLI、输入框上方的运行控制台（逐命令批准一次/拒绝）或给 `startRun/submitRun/retryRun` 注入自身 `approve` 回调来人工确认；没有任何回调时 fail closed。运行控制台不写批准记忆；`rememberApproved` 不是安全凭据，只对 CLI `--remember`/`always` 等明确选择生效，同会话同 argv 自动复用，若用户希望每次确认，请不要选择 `always`/`--remember`。默认 CLI 每次新会话；显式 `--session` 才跨进程复用。
-- DSH usage 读取使用 `sessionProjections.stateOf(session,'tokenUsage')`（与本任务指定一致；安装的 0.3.0-rc.2 源码将其标为 deprecated 但仍有实现）。它是会话累计差值，可能含同会话其他调用，不精确归属单步；Host 无投影或字段缺失时只显示 unavailable。未来 DSH 若移除旧 `stateOf`，需要改为持有投影 handle 或上游公开读取接口；本版没有伪造 token。
+- DSH usage 读取使用 `sessionProjections.stateOf(session,'tokenUsage')`。它是会话累计差值，可能含同会话其他调用，不精确归属单步；Host 无投影或字段缺失时只显示 unavailable。未来 DSH 若移除旧 `stateOf`，需要改为持有投影 handle 或上游公开读取接口；本版没有伪造 token。
 - 本地步骤失败不自动重试/补偿；锁不自动过期；新 run 冻结配方 JSON、`render.template` 和 `agent.promptFile`，但不冻结命令可执行文件、脚本、依赖、运行时收集的源文件或子代理内部行为；旧 run 无冻结清单；没有 Windows Job Object 进程树终止保证。
 - 已在独立测试会话中完成真实模型端到端验收：隔离子会话 4/4 步、100%，完成 toast 与产品 `digest.md` 可见；主智能体正在执行回合时工作流独立并发完成，未向主会话模型上下文写入提示、子代理输出或产品正文。该轮未核对模型账户的实际计费，也未做完整无障碍、所有主题、所有语言或小屏的逐像素审查。取消按钮、输入前端校验、内部工具调用失败和真实线上 dshmarket Apply/回滚仍主要由自动测试或源码核对覆盖；benchmark 只测 UTF-8 字节与离线脚本替身。
 - 运行控制台的配方目录只读；坏 JSON/缺模板会被排除，命令策略/有界 subagent 设置仍按运行时护栏成功或 fail closed。UI “运行已完成的工作流”指已完成步骤的已编写配方；是否可运行仍取决于输入、命令 `ask/allow/deny` 和原生隔离子智能体可用性。隔离子任务失败/宿主重载中断会如实显示失败，不自动退回向主对话注入消息。
@@ -400,11 +400,11 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 ## 发布状态
 
-- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。0.7.0 源码提交并推送到 `main`，创建标签 `v0.7.0` 与 GitHub Release；`package.json` 与 `src/config.js` 均为 0.7.0。npm registry 包未发布。
-- **更新包**：GitHub Release `v0.7.0` 已上传 `dsh-generic-workflow-0.7.0.tgz`、浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`；两 tgz 同字节。`npm run release:pack` 可重建本地 `release/` 产物（被 git/npm ignore，不进插件包）。0.6.0 及更早版本的历史资产保留在原 Release。
-- **仓库介绍**：GitHub About、根 README、包的 `description` 与中英 locale 同步为 0.7.0：默认 `ask`，运行控制台逐条人工审批，普通工具调用仍 fail closed；托管输入快照校验与未冻结脚本披露保留。
-- **插件市场**：上游条目 `data/plugins/JY129279__dsh-generic-workflow.yml` 指向 `releases/latest/download/dsh-generic-workflow.tgz`；0.7.0 作为最新正式 Release 供市场发现，目录介绍与缓存可能稍后刷新。实际线上市场 Apply 仍未在本机实测，应在按市场管理的旧安装上验收。
-- **兼容性**：`engines.dsh: "^0.3.0-rc.2"`，0.5.1 在已安装 DSH Desktop `0.3.0-rc.2` 上验收过 `ctx.subagents.startActivation`、`inputActions.notify` 与 `conversation.input.dock`；0.6.0 与 0.7.0 仅做离线回归，未重新真机验收。`client.js` 是自包含浏览器模块，无新增运行时 npm 依赖；命令策略默认保持 `ask`。
+- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。0.8.0 源码提交并推送到 `main`，创建标签 `v0.8.0` 与 GitHub Release；`package.json` 与 `src/config.js` 均为 0.8.0。npm registry 包未发布。
+- **更新包**：GitHub Release `v0.8.0` 已上传 `dsh-generic-workflow-0.8.0.tgz`、浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`；两 tgz 同字节。`npm run release:pack` 可重建本地 `release/` 产物（被 git/npm ignore，不进插件包）。0.7.0 及更早版本的历史资产保留在原 Release。
+- **仓库介绍**：GitHub About、根 README、包的 `description` 与中英 locale 同步为 0.8.0；0.8.0 适配 DSH 0.4.0-rc.2 的子代理返回协议。
+- **插件市场**：上游条目 `data/plugins/JY129279__dsh-generic-workflow.yml` 指向 `releases/latest/download/dsh-generic-workflow.tgz`；0.8.0 作为最新正式 Release 供市场发现，目录介绍与缓存可能稍后刷新。
+- **兼容性**：`engines.dsh: "^0.4.0-rc.2"`；0.5.1 的 `ctx.subagents.startActivation`、`inputActions.notify` 与 `conversation.input.dock` 真机验收属于 DSH 0.3.0-rc.2 历史记录，0.8.0 按 0.4.0-rc.2 源码与安装包类型迁移并做离线回归，未重新真机验收。`client.js` 是自包含浏览器模块，无新增运行时 npm 依赖；命令策略默认保持 `ask`。
 
 ## License
 

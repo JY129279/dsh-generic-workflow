@@ -2,6 +2,17 @@
 
 本项目遵循语义化版本。日期以 Asia/Shanghai 为准。
 
+## [0.8.0] - 2027-01-02
+
+### 适配 DSH 0.4.0-rc.2
+
+- **子代理返回值迁移**：DSH 0.4 移除了 `SubagentStartRequest.outputSchema`、`SubagentCapabilities.outputSchema` 与 `SubagentResult.structured`。`src/native-subagent.js` 不再发送 `outputSchema`，改为在子代理提示词末尾附加“只返回一个符合该 JSON Schema 的 JSON 值”的说明；结束时从 `result.output` 的最终助手文本解析 JSON，再交给引擎做既有 `outputSchema` 校验。
+- `structured` 仍是本插件引擎与子代理回调之间的内部结果字段；适配器从上游文本解析后填充它，工作流配方、运行状态格式与 `subagents` 配置不变。
+- `engines.dsh` 升为 `^0.4.0-rc.2`，版本升至 `0.8.0`（`package.json` / `src/config.js` 同步）。未新增运行时依赖。
+- 更新原生子代理与运行控制台替身：断言激活请求不再带 `outputSchema`，返回值为助手文本 JSON；新增无法解析 JSON 时 `SUBAGENT_OUTPUT_INVALID` 的失败路径。
+
+`npm test` **76 项通过 / 0 失败 / 0 跳过**，`npm run check` 通过。
+
 ## [0.7.0] - 2026-12-27
 
 ### Added

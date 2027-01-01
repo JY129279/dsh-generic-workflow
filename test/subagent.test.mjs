@@ -311,12 +311,12 @@ test('native subagent adapter: caller delivery, bounded leaf depth, structured-o
   const childSession = { id: 'child-session-42' }
   const services = {
     subagents: {
-      getProvider: name => name === 'spawn' ? { name: 'spawn', capabilities: { outputSchema: true, depthLimit: true } } : undefined,
+      getProvider: name => name === 'spawn' ? { name: 'spawn', capabilities: { depthLimit: true } } : undefined,
       startActivation: async request => {
         spec = request
         return {
           childId: 'child-session-42',
-          result: Promise.resolve({ stopReason: 'completed', structured: { verdict: 'pass' }, output: [{ type: 'text', text: 'UNBOUNDED CHILD TRANSCRIPT' }], diagnostic: undefined }),
+          result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '{"verdict":"pass"}' }], diagnostic: undefined }),
           dispose: async () => { disposed += 1 },
         }
       },
@@ -339,8 +339,10 @@ test('native subagent adapter: caller delivery, bounded leaf depth, structured-o
   assert.equal(spec.maxDepth, 1, 'DSH counts the direct child at absolute depth 1; maxDepth 1 allows only this leaf level')
   assert.equal(spec.signal, controller.signal)
   assert.equal(spec.label, 'generic-workflow:wf:review')
-  assert.deepEqual(spec.prompt, [{ type: 'text', text: 'Return a verdict.' }])
-  assert.equal(spec.outputSchema, schema)
+  assert.match(spec.prompt[0].text, /^Return a verdict\./)
+  assert.match(spec.prompt[0].text, /只返回一个符合下面 JSON Schema 的 JSON 值/)
+  assert.match(spec.prompt[0].text, /"verdict"/)
+  assert.equal(spec.outputSchema, undefined, 'DSH 0.4 removed SubagentStartRequest.outputSchema')
   assert.deepEqual(result, {
     structured: { verdict: 'pass' },
     usage: { reported: true, status: 'measured', source: 'dsh:tokenUsage:child', interval: { uncachedInputTokens: 21, outputTokens: 6, cacheReadTokens: 2, cacheWriteTokens: 0 } },
@@ -378,7 +380,7 @@ test('native subagent adapter: caller delivery, bounded leaf depth, structured-o
     get: name => ({
       subagents: {
         getProvider: () => ({ name: 'spawn' }),
-        startActivation: async () => ({ childId: 'ephemeral-child', result: Promise.resolve({ stopReason: 'completed', structured: { verdict: 'pass' } }), dispose: async () => {} }),
+        startActivation: async () => ({ childId: 'ephemeral-child', result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '{"verdict":"pass"}' }] }), dispose: async () => {} }),
       },
       agents: { get: () => undefined },
       sessionProjections: { stateOf: () => { throw new Error('must not read missing child') } },
@@ -390,6 +392,22 @@ test('native subagent adapter: caller delivery, bounded leaf depth, structured-o
   assert.equal(noUsage.usage.status, 'unavailable')
   assert.match(noUsage.usage.reason, /native child session was not available/)
   assert.equal(noUsage.childSessionId, 'ephemeral-child')
+
+  // A child that only replies prose (no JSON) is a real failure, not a guessed result.
+  const proseCtx = {
+    get: name => ({
+      subagents: {
+        getProvider: () => ({ name: 'spawn' }),
+        startActivation: async () => ({ childId: 'prose-child', result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'I think it should pass.' }] }), dispose: async () => {} }),
+      },
+      agents: { get: () => undefined },
+      sessionProjections: { stateOf: () => undefined },
+    })[name],
+  }
+  await assert.rejects(() => runNativeSubagent(proseCtx, parent, { workflow: 'wf', stepId: 'review', prompt: 'x', outputSchema: schema, signal: controller.signal }), error => {
+    assert.equal(error.code, 'SUBAGENT_OUTPUT_INVALID')
+    return true
+  })
 })
 
 test('registered generic_workflow tool passes live plugin config and native subagent callback into the pure engine', async (t) => {
@@ -404,7 +422,7 @@ test('registered generic_workflow tool passes live plugin config and native suba
       startActivation: async request => {
         specs += 1
         activationRequest = request
-        return { childId: 'native-test-child', result: Promise.resolve({ stopReason: 'completed', structured: { verdict: 'pass', reason: 'Native-shaped fake child.' } }), dispose: async () => {} }
+        return { childId: 'native-test-child', result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '{"verdict":"pass","reason":"Native-shaped fake child."}' }] }), dispose: async () => {} }
       },
     },
     agents: { get: () => undefined }, // force honest unavailable usage in adapter

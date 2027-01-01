@@ -371,7 +371,7 @@ function validateSchemaNode(node, label) {
   }
 }
 
-/** Validate the object-rooted JSON Schema subset accepted by DSH 0.3 structured output. */
+/** Validate the object-rooted JSON Schema subset the plugin enforces on a subagent's final JSON text. */
 export function validateSubagentOutputSchema(schema, label = 'outputSchema') {
   if (utf8Size(JSON.stringify(schema)) > MAX_SUBAGENT_SCHEMA_BYTES) throw invalid(`${label} exceeds ${MAX_SUBAGENT_SCHEMA_BYTES} bytes`)
   validateSchemaNode(schema, label)

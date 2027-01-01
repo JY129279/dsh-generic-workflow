@@ -16,7 +16,7 @@ const HELP = {
   overview: [
     'Generic Workflow runs trusted multi-step recipes saved in THIS workspace at .generic-workflow/workflows/<name>.json.',
     'Local steps (collect, command, render, write) run on this machine without calling a model. Exactly one agent step pauses and returns a bounded prompt; your (the AI assistant\'s) job is to complete that prompt and submit the answer, after which local steps resume.',
-    'Optional bounded subagents are OFF by default and never change old recipes: a recipe must explicitly declare subagents:{maxCount,maxConcurrency} and subagent steps with an object outputSchema. Only short schema-validated JSON returns to the workflow; the child transcript is not added to the main context. The user enables them in Plugins → Generic Workflow settings.',
+    'Optional bounded subagents are OFF by default and never change old recipes: a recipe must explicitly declare subagents:{maxCount,maxConcurrency} and subagent steps with an object outputSchema. The child is told to reply with one JSON value; only that parsed, schema-validated JSON returns to the workflow; the child transcript is not added to the main context. The user enables them in Plugins → Generic Workflow settings.',
     'Typical loop: help -> list -> start -> while awaiting_agent do the prompt carefully -> submit -> tell the user the saved output path.',
     'Use it for repeatable local pipelines. Do NOT wrap one-off questions or ordinary shell commands in a recipe. command steps run trusted local code with the user\'s permissions; this is guardrails, not a sandbox. Read topic=policy before approving commands.',
   ].join('\n'),
@@ -32,7 +32,7 @@ const HELP = {
     'To help a non-technical user configure a new workflow: ask only necessary business questions, then author the JSON for them.',
     'Recipe skeleton: {"name":"my-task","version":1,"description":"...","inputs":{"topic":{"type":"string","required":true}},"steps":[{"id":"think","type":"agent","prompt":"Do the task for {{inputs.topic}}","maxBytes":2048},{"id":"save","type":"write","to":"result.md","content":"{{agent}}"}]}',
     'Allowed local types: collect(from,to,extensions?), command(command[],args?,cwd?,timeoutMs?,policy?), render(template,to), write(to,content). Always exactly one agent(prompt|promptFile,context?,maxBytes?).',
-    'Optional subagent step (off by default): {"id":"reviewer","type":"subagent","task":"...","context":["facts.json"],"outputSchema":{"type":"object","additionalProperties":false,"required":["verdict","reason"],"properties":{"verdict":{"type":"string","enum":["pass","fail"]},"reason":{"type":"string"}}},"maxBytes":1024}. Requires top-level "subagents":{"maxCount":1..4,"maxConcurrency":1..2} and the user must enable bounded subagents in Plugins settings. Supported schema keywords are only type/oneOf/properties/required/additionalProperties/items/enum/const plus annotations; maxLength is not enforced by DSH and is rejected. MVP runs subagent steps serially; maxCount counts actual attempts including retries.',
+    'Optional subagent step (off by default): {"id":"reviewer","type":"subagent","task":"...","context":["facts.json"],"outputSchema":{"type":"object","additionalProperties":false,"required":["verdict","reason"],"properties":{"verdict":{"type":"string","enum":["pass","fail"]},"reason":{"type":"string"}}},"maxBytes":1024}. Requires top-level "subagents":{"maxCount":1..4,"maxConcurrency":1..2} and the user must enable bounded subagents in Plugins settings. The child is prompted with the schema and must reply with one JSON value; the plugin parses the final assistant text and validates it. Supported schema keywords are only type/oneOf/properties/required/additionalProperties/items/enum/const plus annotations; maxLength is rejected. MVP runs subagent steps serially; maxCount counts actual attempts including retries.',
     'Write the recipe to .generic-workflow/workflows/<name>.json, then call {"action":"lint","workflow":"<name>"} and explain the plan in plain language before start.',
   'Missing commandPolicy or step policy now defaults to ask, including for newly generated recipes. Keep ask on generated command steps; an explicit allow is only for commands the user has reviewed and trusts. In a normal DSH tool call there is no interactive approval prompt, so ask fails closed with no process spawned. Explain this to the user in plain language and suggest the bundled CLI, or let the user click Run in the composer console and personally approve each ask command there, or only after the user explicitly confirms the exact trusted commands adjust the recipe policy; never bypass approval yourself.',
   ].join('\n'),
@@ -176,7 +176,7 @@ function readDshUsage(ctx, session) {
   }
 }
 
-/** Build a plain ToolDefinition matching DSH 0.3.x. No DSH package is imported at runtime. */
+/** Build a plain ToolDefinition matching DSH 0.4.x. No DSH package is imported at runtime. */
 export function createGenericWorkflowTool(ctx, configInput) {
   const pluginConfig = normalizePluginConfig(configInput)
   return {

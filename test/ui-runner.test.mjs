@@ -26,7 +26,7 @@ function fakeHost(workspace, { startError = null } = {}) {
       let rejectResult
       const result = new Promise((resolve, reject) => { resolveResult = resolve; rejectResult = reject })
       request.signal?.addEventListener('abort', () => rejectResult(Object.assign(new Error('aborted'), { code: 'ABORT_ERR' })), { once: true })
-      resolvers.push({ resolve: value => resolveResult({ stopReason: 'completed', structured: { result: value } }), reject: error => rejectResult(error) })
+      resolvers.push({ resolve: value => resolveResult({ stopReason: 'completed', output: [{ type: 'text', text: JSON.stringify({ result: value }) }] }), reject: error => rejectResult(error) })
       return { childId: `child-test-${activations.length}`, result, dispose: async () => {} }
     },
   }
@@ -184,7 +184,9 @@ test('run console starts a real recipe locally, hands only the paused step to an
   assert.equal(activation.delivery, 'caller')
   assert.equal(activation.maxDepth, 1, 'a direct child is depth 1; one level is allowed and deeper delegation remains capped')
   assert.equal(activation.parent, agent)
-  assert.equal(activation.outputSchema, DETACHED_AGENT_OUTPUT_SCHEMA)
+  assert.equal(activation.outputSchema, undefined)
+  assert.match(activation.prompt[0].text, /只返回一个符合下面 JSON Schema 的 JSON 值/)
+  assert.match(activation.prompt[0].text, /"result"/)
   assert.ok(activation.signal)
   assert.match(activation.prompt[0].text, /隔离执行智能体/)
   assert.match(activation.prompt[0].text, /Summarize Title=Quarterly/)
