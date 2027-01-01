@@ -2,7 +2,7 @@
 
 一个 DeepSeek Harness（DSH）本地串行工作流运行器：确定性步骤在工作区执行，唯一的主 `agent` 步骤负责需要模型判断或创作的部分。它适合步骤已经明确的本地材料处理，不是通用自动化平台、操作系统沙箱或任意任务编排系统。
 
-> 当前最新正式版 **0.8.0**。这是零运行时 npm 依赖、默认恰好一个主 agent 步骤的本地串行工作流运行器，保留旧配方、运行产物与热更新路径。命令默认仍是人工批准 `ask`，只有可信配方显式 `allow` 才直接执行；新 run 快照规范化配方与引擎读取的模板，提交/重试前校验摘要，并明确披露未冻结的外部脚本。**输入框上方的单行运行控制台**仅在当前工作区有结构完整的已完成配方时出现，提供配方选择、悬停说明、▶ 运行、■ 取消、进度与产品展示；**0.7.0 起，点运行后遇到 `ask` 命令会在控制台内停下来，由你逐条选择“批准一次”或“拒绝”**，批准不记入配方或会话记忆，取消也不会补跑。隔离子智能体不向主对话注入提示、输出或完成通知。**0.8.0 适配 DSH 0.4.0-rc.2：子代理不再使用 `outputSchema` 结构化返回，改为从最终助手文本解析 JSON 后校验。** 完整行为见下文；历史真机验收属于对应版本，不代替 0.8.0 的实机验收。
+> 当前版本 **0.9.0**（[GitHub Release v0.9.0](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.9.0)，新增按对话启停 Generic Workflow 的开关）。这是零运行时 npm 依赖、默认恰好一个主 agent 步骤的本地串行工作流运行器，保留旧配方、运行产物与热更新路径。命令默认仍是人工批准 `ask`，只有可信配方显式 `allow` 才直接执行；新 run 快照规范化配方与引擎读取的模板，提交/重试前校验摘要，并明确披露未冻结的外部脚本。**输入框上方的单行运行控制台**在打开当前对话开关且工作区有结构完整的已完成配方时出现，提供配方选择、悬停说明、▶ 运行、■ 取消、进度与产品展示；**0.7.0 起，点运行后遇到 `ask` 命令会在控制台内停下来，由你逐条选择“批准一次”或“拒绝”**，批准不记入配方或会话记忆，取消也不会补跑。隔离子智能体不向主对话注入提示、输出或完成通知。**0.8.0 适配 DSH 0.4.0-rc.2：子代理不再使用 `outputSchema` 结构化返回，改为从最终助手文本解析 JSON 后校验。** 完整行为见下文；历史真机验收属于对应版本，不代替 0.9.0 的实机验收。
 
 > **0.8.0 发布边界：** `commandPolicy` 缺失时默认 `ask`。输入框上方的运行控制台对模型步骤前后的直接命令都提供逐命令人工审批；普通 DSH 工具调用没有交互审批界面，遇到未批准命令仍 fail closed，可用随包 CLI 或注入审批回调。新 run 冻结规范化配方、`render.template`、`agent.promptFile` 并在提交/重试前校验；命令可执行文件、脚本、依赖、运行时读取的数据与子代理内部行为**不在冻结范围**，需要自行固定版本或校验哈希。结果会披露冻结范围与未冻结的外部脚本；极小 `maxBytes` 可能省略披露行，完整记录见 `state.json` 与 `execution-inputs.json`。旧 `chat-mode` 入口已弃用，仅保留兼容测试。
 
@@ -36,19 +36,25 @@ AI 的推荐工作流、最少提问模板和配方约定见 [`docs/AI_AUTHORING
 - **鼠标悬停使用提示**：选择器、运行/取消按钮、详情箭头、进度、每个输入字段与步骤行、产品区以及设置页主要操作都有 `title` 悬停说明和 `aria-label`。输入说明不再单行省略，悬停完整显示名称/类型/必填或可选/默认值/配方描述/使用提示；secret 不显示默认值，提示只用于本次运行且不会回显。运行中可悬停取消按钮确认只取消工作流隔离任务、不影响主智能体。
 - **不影响主智能体工作、不污染上下文**：工作流不在主对话里注入 system prompt/user message/followup；主智能体忙碌时，独立隔离子任务可并发运行，不抢占、不取消、不覆盖草稿。完成通知是 UI 层提示，不同步给主模型。0.5.1 真机验收中，主智能体回合与隔离子会话实际重叠运行，子会话独立完成并产出 `digest.md`；主会话模型消息中没有工作流提示、子代理输出或产品正文（DSH 自身仍会写入 `subagent/catalog` 登记事件）。生成给隔离子智能体的外层提示词与边界全文见 [`docs/RUN_CONSOLE.md`](docs/RUN_CONSOLE.md)。0.4.0 的旧开关/旧提示文档仅作历史实现参考，入口已不再启用。
 
+## 按对话启停（0.9.0）
+
+- 每个对话在输入框上方都有自己的「本对话已启用 / 未启用」开关，默认关闭。打开后当前对话才能看到 `generic_workflow` 工具并使用运行控制台；关闭后工具从该对话的模型工具集中隐藏，Host 侧仍以 `tools.guard` 拒绝陈旧直接调用。
+- 开关只影响当前对话，不删除配方、运行产物或正在跑的运行；运行中界面禁止切换。关闭或暂无配方的对话仍保留紧凑开关条，不会让入口消失。
+- 偏好写入 `$DSH_HOME/generic-workflow/session-switch.json`，热更新和重启后恢复；升级时兼容读取旧 `chat-mode.json` 中已打开的会话，不删除旧文件。运行中的工作流不会因切换开关被自动取消。
+
 ## 安装与运行
 
 需要 DeepSeek Harness `0.4.0-rc.2` 和 Node.js `>=20`。运行时只用 Node 内置模块，`dependencies` 为空，不需要构建、API Key、数据库或额外服务。
 
 - **DSH 插件管理**：在插件页选择本地目录，或让 `plugin_manager` 的 `install_bundle` 指向本仓库目录。
 - **GitHub 源码**：`dsh plugin --profile <你的profile> add github:JY129279/dsh-generic-workflow`。
-- **预构建包与更新包**：GitHub 已发布 [v0.8.0](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.8.0)，适配 DSH 0.4.0-rc.2 的子代理返回协议。安装或升级到该 Release：
+- **预构建包与更新包**：GitHub 已发布 [v0.9.0](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.9.0)，新增按对话启停开关。安装或升级到该 Release：
 
   ```sh
-  dsh plugin --profile <你的profile> add https://github.com/JY129279/dsh-generic-workflow/releases/download/v0.8.0/dsh-generic-workflow-0.8.0.tgz
+  dsh plugin --profile <你的profile> add https://github.com/JY129279/dsh-generic-workflow/releases/download/v0.9.0/dsh-generic-workflow-0.9.0.tgz
   ```
 
-  已发布资产为 `dsh-generic-workflow-0.8.0.tgz`、同字节浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`。**npm registry 包 `dsh-generic-workflow` 未发布**；市场目录继续使用 `releases/latest/download/dsh-generic-workflow.tgz` 浮动资产，旧客户端缓存可能需要刷新或重启（[`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)）。本地产物 `release/` 被忽略，不进插件包。
+  已发布资产为 `dsh-generic-workflow-0.9.0.tgz`、同字节浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`。**npm registry 包 `dsh-generic-workflow` 未发布**；市场目录继续使用 `releases/latest/download/dsh-generic-workflow.tgz` 浮动资产，旧客户端缓存可能需要刷新或重启（[`docs/HOT_UPDATE.md`](docs/HOT_UPDATE.md)）。本地产物 `release/` 被忽略，不进插件包。
 
 安装后只注册一个模型工具 `generic_workflow`，并在 DSH 插件详情页的 **Plugins → 已安装 → Generic Workflow** 内提供真实设置/管理页，在对话输入框上方提供上述条件显示的单行运行控制台。`sessionProjections` 是**可选** usage 来源，不是加载硬依赖。
 
@@ -400,11 +406,11 @@ node scripts/workflow-cli.mjs start policy-ask-demo --workspace examples/command
 
 ## 发布状态
 
-- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。0.8.0 源码提交并推送到 `main`，创建标签 `v0.8.0` 与 GitHub Release；`package.json` 与 `src/config.js` 均为 0.8.0。npm registry 包未发布。
-- **更新包**：GitHub Release `v0.8.0` 已上传 `dsh-generic-workflow-0.8.0.tgz`、浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`；两 tgz 同字节。`npm run release:pack` 可重建本地 `release/` 产物（被 git/npm ignore，不进插件包）。0.7.0 及更早版本的历史资产保留在原 Release。
-- **仓库介绍**：GitHub About、根 README、包的 `description` 与中英 locale 同步为 0.8.0；0.8.0 适配 DSH 0.4.0-rc.2 的子代理返回协议。
-- **插件市场**：上游条目 `data/plugins/JY129279__dsh-generic-workflow.yml` 指向 `releases/latest/download/dsh-generic-workflow.tgz`；0.8.0 作为最新正式 Release 供市场发现，目录介绍与缓存可能稍后刷新。
-- **兼容性**：`engines.dsh: "^0.4.0-rc.2"`；0.5.1 的 `ctx.subagents.startActivation`、`inputActions.notify` 与 `conversation.input.dock` 真机验收属于 DSH 0.3.0-rc.2 历史记录，0.8.0 按 0.4.0-rc.2 源码与安装包类型迁移并做离线回归，未重新真机验收。`client.js` 是自包含浏览器模块，无新增运行时 npm 依赖；命令策略默认保持 `ask`。
+- **源码**：<https://github.com/JY129279/dsh-generic-workflow>，MIT。0.9.0 源码提交并推送到 `main`，创建标签 `v0.9.0` 与 GitHub Release；`package.json` 与 `src/config.js` 均为 0.9.0。npm registry 包未发布。
+- **更新包**：GitHub Release `v0.9.0` 已上传 `dsh-generic-workflow-0.9.0.tgz`、浮动名 `dsh-generic-workflow.tgz`、`SHA256SUMS.txt`、`release-manifest.json`；两 tgz 同字节。`npm run release:pack` 可重建本地 `release/` 产物（被 git/npm ignore，不进插件包）。0.8.0 及更早版本的历史资产保留在原 Release。
+- **仓库介绍**：GitHub About、根 README、包的 `description` 与中英 locale 同步为 0.9.0；0.9.0 新增按对话启停 Generic Workflow 的开关。
+- **插件市场**：上游条目 `data/plugins/JY129279__dsh-generic-workflow.yml` 指向 `releases/latest/download/dsh-generic-workflow.tgz`；0.9.0 作为最新正式 Release 供市场发现，目录介绍与缓存可能稍后刷新。
+- **兼容性**：`engines.dsh: "^0.4.0-rc.2"`；0.5.1 的 `ctx.subagents.startActivation`、`inputActions.notify` 与 `conversation.input.dock` 真机验收属于 DSH 0.3.0-rc.2 历史记录，0.9.0 按 0.4.0-rc.2 源码与安装包类型迁移并做离线回归，未重新真机验收。`client.js` 是自包含浏览器模块，无新增运行时 npm 依赖；命令策略默认保持 `ask`。
 
 ## License
 

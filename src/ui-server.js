@@ -18,6 +18,8 @@ export const UI_ROUTES = Object.freeze({
   outputContent: `${UI_API_BASE}/outputs/content`,
   chatState: `${UI_API_BASE}/chat/state`,
   chatToggle: `${UI_API_BASE}/chat/toggle`,
+  sessionState: `${UI_API_BASE}/session/state`,
+  sessionToggle: `${UI_API_BASE}/session/toggle`,
   runConsole: `${UI_API_BASE}/run`,
   runStart: `${UI_API_BASE}/run/start`,
   runStatus: `${UI_API_BASE}/run/status`,
@@ -57,7 +59,7 @@ function errorPayload(error) {
  * Build the pure operation bridge. Tests can call these methods directly or
  * through the registered Request handlers with fake native services.
  */
-export function createUiBridge({ ctx, config, chat = null, runs = null, fetchImpl = globalThis.fetch, currentVersion = PLUGIN_VERSION, timeoutMs = 10_000 } = {}) {
+export function createUiBridge({ ctx, config, chat = null, runs = null, sessionSwitch = null, fetchImpl = globalThis.fetch, currentVersion = PLUGIN_VERSION, timeoutMs = 10_000 } = {}) {
   let currentConfig = normalizePluginConfig(config)
   const manager = (() => {
     try { return typeof ctx?.get === 'function' ? ctx.get('pluginManager') : ctx?.pluginManager } catch { return undefined }
@@ -181,6 +183,27 @@ export function createUiBridge({ ctx, config, chat = null, runs = null, fetchImp
         return errorPayload(error)
       }
     },
+    /** Per-conversation plugin switch: on means the model tool and run console are available. */
+    async getSessionSwitch({ sessionId } = {}) {
+      try {
+        if (!sessionSwitch || typeof sessionSwitch.getState !== 'function') {
+          return { ok: false, status: 'error', error: { code: 'SESSION_SWITCH_UNAVAILABLE', message: 'the conversation switch is unavailable in this plugin composition' } }
+        }
+        return sessionSwitch.getState(sessionId)
+      } catch (error) {
+        return errorPayload(error)
+      }
+    },
+    async setSessionSwitch({ sessionId, enabled } = {}) {
+      try {
+        if (!sessionSwitch || typeof sessionSwitch.setEnabled !== 'function') {
+          return { ok: false, status: 'error', error: { code: 'SESSION_SWITCH_UNAVAILABLE', message: 'the conversation switch is unavailable in this plugin composition' } }
+        }
+        return sessionSwitch.setEnabled({ sessionId, enabled })
+      } catch (error) {
+        return errorPayload(error)
+      }
+    },
     /** Composer run console: finished recipes, tracked run and real durable progress. */
     async getRunConsole({ sessionId } = {}) {
       try {
@@ -235,8 +258,8 @@ export function createUiBridge({ ctx, config, chat = null, runs = null, fetchImp
 }
 
 /** Register the settings, update, output and conversation-switch routes on DSH's authenticated fetch seam. */
-export function registerUiRoutes(uiCtx, { ctx, config, chat, runs, fetchImpl, currentVersion = PLUGIN_VERSION, timeoutMs } = {}) {
-  const bridge = createUiBridge({ ctx, config, chat, runs, fetchImpl, currentVersion, timeoutMs })
+export function registerUiRoutes(uiCtx, { ctx, config, chat, runs, sessionSwitch, fetchImpl, currentVersion = PLUGIN_VERSION, timeoutMs } = {}) {
+  const bridge = createUiBridge({ ctx, config, chat, runs, sessionSwitch, fetchImpl, currentVersion, timeoutMs })
   const connection = uiCtx?.connection ?? uiCtx
   if (!connection?.fetch || typeof connection.fetch.register !== 'function') {
     throw new FlowError('UI_CONNECTION_UNAVAILABLE', 'DSH connection.fetch is unavailable; the settings UI routes could not be registered')
@@ -297,6 +320,17 @@ export function registerUiRoutes(uiCtx, { ctx, config, chat, runs, fetchImpl, cu
           return json({ ok: false, status: 'error', error: { code: 'INVALID_JSON', message: 'request body must be {"sessionId": "...", "enabled": true|false}' } }, 400)
         }
         return json(await bridge.setChatEnabled({ sessionId: body.sessionId, enabled: body.enabled }))
+      })
+      route(UI_ROUTES.sessionState, ['GET'], async (request) => {
+        const params = new URL(request.url).searchParams
+        return json(await bridge.getSessionSwitch({ sessionId: params.get('sessionId') ?? undefined }))
+      })
+      route(UI_ROUTES.sessionToggle, ['POST'], async (request) => {
+        const body = await readJson(request)
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+          return json({ ok: false, status: 'error', error: { code: 'INVALID_JSON', message: 'request body must be {"sessionId": "...", "enabled": true|false}' } }, 400)
+        }
+        return json(await bridge.setSessionSwitch({ sessionId: body.sessionId, enabled: body.enabled }))
       })
       route(UI_ROUTES.runConsole, ['GET'], async (request) => {
         const params = new URL(request.url).searchParams

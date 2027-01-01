@@ -162,6 +162,15 @@ window.__ModuleLoader__.load({
       runCancelHint: '取消当前工作流运行；不会影响主智能体或主对话。',
       runToastCancelled: '已取消',
       runConsoleHint: '已完成工作流运行控制台：选择配方并填好必填项，再点“运行”；鼠标悬停可查看输入和步骤说明。',
+      runSessionToggle: '在当前对话启用 Generic Workflow',
+      runSessionOn: '本对话已启用',
+      runSessionOff: '本对话未启用',
+      runSessionToggleHint: '只影响当前对话：关闭后模型工具与运行控制台不可用；已创建的配方、运行产物和正在进行的运行不会被删除。',
+      runSessionNoWorkflows: '已启用 · 暂无已完成工作流',
+      runSessionOffHint: '插件已在此对话关闭；打开开关后可使用工作流。',
+      runSessionSaving: '切换中…',
+      runSessionFailed: '切换失败',
+      runSessionRunningLocked: '运行中不能关闭；请先完成或取消本次运行。',
       runSelectHint: '点击切换已完成配方。运行时不能切换。',
       runProgressHint: '进度来自真实运行状态；鼠标悬停可查看输入与每一步明细。',
       runRunHintIdle: '点击立即运行所选工作流：先执行本地步骤，需要模型时由独立智能体待命完成。不会改动当前主对话或上下文。',
@@ -354,6 +363,15 @@ window.__ModuleLoader__.load({
       runCancelHint: 'Cancel this workflow run without affecting the main agent or conversation.',
       runToastCancelled: 'cancelled',
       runConsoleHint: 'Run console for finished workflows: choose a recipe, fill required inputs, then click Run. Hover for input and step help.',
+      runSessionToggle: 'Enable Generic Workflow in this conversation',
+      runSessionOn: 'Enabled in this conversation',
+      runSessionOff: 'Off in this conversation',
+      runSessionToggleHint: 'Affects only this conversation: when off, the model tool and run console are unavailable. Existing recipes, run outputs and an active run are not deleted.',
+      runSessionNoWorkflows: 'Enabled · no finished workflows yet',
+      runSessionOffHint: 'The plugin is off for this conversation. Turn it on to use workflows.',
+      runSessionSaving: 'Switching…',
+      runSessionFailed: 'Switch failed',
+      runSessionRunningLocked: 'Turn off after the current run finishes or is cancelled.',
       runSelectHint: 'Click to switch between finished recipes. Switching is disabled while a run is active.',
       runProgressHint: 'Progress comes from real run state. Hover for inputs and per-step details.',
       runRunHintIdle: 'Click to run the selected workflow now: local steps start first and an isolated standby agent handles the model step. The current conversation and context stay untouched.',
@@ -454,6 +472,8 @@ window.__ModuleLoader__.load({
       runRow: { display: 'flex', alignItems: 'center', gap: 9, minHeight: 36, padding: '5px 10px', boxSizing: 'border-box', minWidth: 0, whiteSpace: 'nowrap' },
       runBrand: { display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none', fontWeight: 600, color: C.primary },
       runDot: { display: 'inline-block', width: 7, height: 7, borderRadius: '50%', background: C.brand, boxShadow: `0 0 0 3px ${C.inset}` },
+      runSession: { display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none', color: C.secondary, fontSize: 12, cursor: 'pointer', userSelect: 'none' },
+      runSessionText: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
       runSelectWrap: { position: 'relative', display: 'inline-flex', alignItems: 'center', minWidth: 0, maxWidth: 230, flex: '0 1 auto' },
       runSelect: { appearance: 'none', WebkitAppearance: 'none', MozAppearance: 'none', background: C.inset, color: C.primary, border: `1px solid ${C.border}`, borderRadius: 999, padding: '3px 24px 3px 10px', font: 'inherit', fontSize: 13, fontWeight: 600, lineHeight: '18px', height: 26, maxWidth: '100%', minWidth: 0, cursor: 'pointer', outline: 'none', textOverflow: 'ellipsis' },
       runChevron: { position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', fontSize: 10, color: C.tertiary },
@@ -945,6 +965,7 @@ window.__ModuleLoader__.load({
       const [cancelling, setCancelling] = useState(false)
       const [approval, setApproval] = useState(null)
       const [approvalActing, setApprovalActing] = useState(false)
+      const [switching, setSwitching] = useState(false)
       const alive = useRef(true)
       const currentSession = useRef(sessionId)
       const lastObserved = useRef(null)
@@ -986,6 +1007,7 @@ window.__ModuleLoader__.load({
         setCancelling(false)
         setApproval(null)
         setApprovalActing(false)
+        setSwitching(false)
         cancelRequested.current = false
         decidedApproval.current = null
         lastObserved.current = null
@@ -1059,6 +1081,22 @@ window.__ModuleLoader__.load({
         }, 650)
         return () => { cancelled = true; clearInterval(timer) }
       }, [sessionId, run?.runId, run?.status])
+      const toggleSession = async (next) => {
+        if (switching) return
+        setSwitching(true)
+        setError(null)
+        setWarning(null)
+        try {
+          const value = await api('/session/toggle', { method: 'POST', body: { sessionId, enabled: next } })
+          if (!alive.current || currentSession.current !== sessionId) return
+          if (value?.ok === false) throw new Error(value?.error?.message || tr('runSessionFailed'))
+          setConsoleState(previous => ({ ...(previous || {}), ok: true, enabled: value.enabled === true }))
+        } catch (failure) {
+          if (alive.current && currentSession.current === sessionId) setError(`${tr('runSessionFailed')}: ${failure?.message ?? failure}`)
+        } finally {
+          if (alive.current && currentSession.current === sessionId) setSwitching(false)
+        }
+      }
       useEffect(() => {
         const previous = lastObserved.current
         const current = run ? { runId: run.runId, status: run.status } : null
@@ -1068,10 +1106,33 @@ window.__ModuleLoader__.load({
         if (!isRunActive(run)) setCancelling(false)
       }, [run?.runId, run?.status])
       const workflows = Array.isArray(consoleState?.workflows) ? consoleState.workflows : []
-      if (!sessionId || !runDockVisible(consoleState)) return null
-      const selected = workflows.find(item => item.name === selectedName) ?? workflows[0]
+      if (!sessionId || !consoleState) return null
+      const enabled = consoleState.enabled === true
       const active = isRunActive(run)
       const hasApproval = Boolean(approval)
+      const switchLocked = Boolean(busy || active || hasApproval)
+      const sessionToggle = h('label', {
+        style: { ...styles.runSession, ...((switchLocked || switching) ? styles.disabled : {}) },
+        'data-generic-workflow-session-toggle': enabled ? 'on' : 'off',
+        title: switchLocked ? tr('runSessionRunningLocked') : tr('runSessionToggleHint'),
+      },
+      h(Toggle, {
+        checked: enabled, disabled: switchLocked || switching, label: tr('runSessionToggle'),
+        onChange: value => { void toggleSession(value) },
+      }),
+      h('span', { style: styles.runSessionText }, switching ? tr('runSessionSaving') : enabled ? tr('runSessionOn') : tr('runSessionOff')))
+      if (!enabled || workflows.length === 0) {
+        return h('section', {
+          style: styles.runRoot, 'data-generic-workflow-run-dock': enabled ? 'enabled-empty' : 'off',
+          'aria-label': tr('runBrand'), title: tr('runSessionToggleHint'),
+        },
+        h('div', { style: styles.runRow },
+          h('span', { style: styles.runBrand, title: tr('runConsoleHint') }, h('span', { style: styles.runDot, 'aria-hidden': true }), tr('runBrand')),
+          sessionToggle,
+          h('span', { style: { ...styles.runProgressText, flex: '1 1 auto', minWidth: 0 } }, enabled ? tr('runSessionNoWorkflows') : tr('runSessionOffHint'))),
+        error ? h('div', { role: 'alert', style: styles.runError }, error) : null)
+      }
+      const selected = workflows.find(item => item.name === selectedName) ?? workflows[0]
       const runMatches = Boolean(run && selected && run.workflow === selected.name)
       const status = active ? run.status : (run?.status === 'completed' || run?.status === 'failed' || run?.status === 'cancelled') && runMatches ? run.status : 'idle'
       const showPanel = hovered || pinned || active || busy || hasApproval || status === 'failed' || status === 'cancelled' || (status === 'completed' && toast !== null)
@@ -1195,6 +1256,7 @@ window.__ModuleLoader__.load({
       },
       h('div', { style: styles.runRow },
         h('span', { style: styles.runBrand, title: tr('runConsoleHint') }, h('span', { style: styles.runDot, 'aria-hidden': true }), tr('runBrand')),
+        sessionToggle,
         h('span', { style: styles.runSelectWrap },
           h('select', {
             'aria-label': tr('runSelect'), title: selectTitle, style: styles.runSelect, value: selected.name, disabled: Boolean(busy || active),

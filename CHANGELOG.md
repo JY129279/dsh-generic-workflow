@@ -2,6 +2,17 @@
 
 本项目遵循语义化版本。日期以 Asia/Shanghai 为准。
 
+## [0.9.0] - 2027-01-02
+
+### Added
+
+- **按对话启停 Generic Workflow**：输入框上方新增会话开关。每个对话独立选择是否使用本插件，偏好保存在 `$DSH_HOME/generic-workflow/session-switch.json`；升级时兼容读取旧 `chat-mode.json` 中已打开的会话，不删除旧文件。
+- 关闭时通过对话作用域的 `tools.restrict({ deny: ['generic_workflow'] })` 隐藏模型工具，并保留 Host 侧 `tools.guard` 拒绝陈旧直接调用；运行控制台停止接收新启动，但不会删除配方、产物或正在进行的运行。开启/关闭仅影响当前对话，运行中禁止在界面切换。
+- 新增同源 API `GET /api/generic-workflow/ui/session/state?sessionId=…` 与 `POST /api/generic-workflow/ui/session/toggle`。工具守卫拒绝时返回明确提示，要求先打开当前对话的工作流开关。
+- 运行控制台现在即使关闭或暂无已完成配方也保留紧凑开关条，清楚显示“本对话已启用/未启用”；打开但没有配方时显示空状态而非消失。
+
+`npm test` **81 项通过 / 0 失败 / 0 跳过**。本次更新已发布为 [GitHub Release v0.9.0](https://github.com/JY129279/dsh-generic-workflow/releases/tag/v0.9.0)。
+
 ## [0.8.0] - 2027-01-02
 
 ### 适配 DSH 0.4.0-rc.2

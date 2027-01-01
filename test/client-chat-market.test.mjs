@@ -303,7 +303,7 @@ test('run dock client hides without confirmed finished recipes, types form input
     assert.equal(invalid.code, 'INPUT_INVALID')
     assert.equal(invalid.field, field)
   }
-  for (const key of ['runBrand', 'runSelect', 'runStart', 'runStartingShort', 'runRunningShort', 'runAgain', 'runRetry', 'runHoverHint', 'runInputsTitle', 'runStepsTitle', 'runWaitingModel', 'runCompleted', 'runFailed', 'runIsolationHint', 'runToastDone', 'runToastFailed', 'runToastCancelled', 'runDismiss', 'runCancel', 'runCancelling', 'runCancelled', 'runStepCancelled', 'runCancelHint', 'marketTitle', 'marketApply']) {
+  for (const key of ['runBrand', 'runSelect', 'runStart', 'runStartingShort', 'runRunningShort', 'runAgain', 'runRetry', 'runHoverHint', 'runInputsTitle', 'runStepsTitle', 'runWaitingModel', 'runCompleted', 'runFailed', 'runIsolationHint', 'runToastDone', 'runToastFailed', 'runToastCancelled', 'runDismiss', 'runCancel', 'runCancelling', 'runCancelled', 'runStepCancelled', 'runCancelHint', 'runSessionToggle', 'runSessionOn', 'runSessionOff', 'runSessionToggleHint', 'runSessionNoWorkflows', 'runSessionOffHint', 'runSessionSaving', 'runSessionFailed', 'runSessionRunningLocked', 'marketTitle', 'marketApply']) {
     assert.equal(typeof internals.zh[key], 'string')
     assert.equal(typeof internals.en[key], 'string')
     assert.ok(internals.zh[key].length > 0 && internals.en[key].length > 0)

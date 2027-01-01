@@ -225,7 +225,7 @@ function writeRunRecords(file, sessions) {
   }
 }
 
-export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultChatStateDir(), now = () => new Date() } = {}) {
+export function createRunConsole({ ctx, pluginConfig = {}, sessionSwitch = null, stateDir = defaultChatStateDir(), now = () => new Date() } = {}) {
   const stateFile = path.join(stateDir, 'ui-runs.json')
   let sessions = readRunRecords(stateFile)
   let disposed = false
@@ -285,6 +285,7 @@ export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultCha
     signal?.addEventListener?.('abort', onAbort, { once: true })
   })
   const pendingFor = (sessionId) => publicApproval(approvals.get(approvalBySession.get(sessionId)))
+  const sessionEnabled = (sessionId) => !sessionSwitch || typeof sessionSwitch.isEnabled !== 'function' || sessionSwitch.isEnabled(sessionId)
 
   const getService = (name) => {
     try { return typeof ctx?.get === 'function' ? ctx.get(name) : ctx?.[name] } catch { return undefined }
@@ -404,22 +405,25 @@ export function createRunConsole({ ctx, pluginConfig = {}, stateDir = defaultCha
   return {
     stateFile,
     async getState(sessionId) {
-      if (disposed) return { ok: true, visible: false, workflows: [], run: null, approval: null }
+      if (disposed) return { ok: true, enabled: false, visible: false, workflows: [], run: null, approval: null }
       const id = normalizeSessionId(sessionId)
       const agent = id ? agentFor(id) : undefined
-      if (!agent) return { ok: true, visible: false, workflows: [], run: null, approval: null }
+      if (!agent) return { ok: true, enabled: false, visible: false, workflows: [], run: null, approval: null }
       const workspace = workspaceFor(agent)
-      if (!workspace) return { ok: true, visible: false, workflows: [], run: null, approval: null }
+      if (!workspace) return { ok: true, enabled: sessionEnabled(id), visible: false, workflows: [], run: null, approval: null }
       const snapshot = loadReadyWorkflows(workspace, pluginConfig)
       let run = null
       if (sessions[id]?.runId) {
         try { run = await progressFor(id, workspace, sessions[id].runId) } catch { run = null }
       }
-      return { ok: true, visible: snapshot.workflows.length > 0, workflows: snapshot.workflows, run, approval: pendingFor(id) }
+      return { ok: true, enabled: sessionEnabled(id), visible: snapshot.workflows.length > 0, workflows: snapshot.workflows, run, approval: pendingFor(id) }
     },
     async start({ sessionId, workflow, inputs } = {}) {
       if (disposed) throw new FlowError('RUN_CONSOLE_DISPOSED', 'run console is no longer active')
       const { id, agent, workspace } = resolve(sessionId)
+      if (!sessionEnabled(id)) {
+        throw new FlowError('SESSION_PLUGIN_DISABLED', 'Generic Workflow is turned off for this conversation. Turn on the Workflow switch above the composer and retry.')
+      }
       if (starting.has(id)) throw new FlowError('RUN_START_IN_PROGRESS', 'a workflow is already being started in this conversation')
       if (typeof workflow !== 'string' || workflow.length === 0) throw new FlowError('WORKFLOW_REQUIRED', 'workflow name is required')
       let supplied = inputs

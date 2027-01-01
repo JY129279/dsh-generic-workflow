@@ -1,7 +1,7 @@
 {
   "name": "dsh-generic-workflow",
-  "version": "0.8.0",
-  "description": "A DeepSeek Harness local serial workflow runner with ask-by-default command approval, snapshot verification for engine-managed templates, a single-line Run/Cancel console with per-command human approval, isolated native-agent execution and hot updates that preserve workspace recipes and products. Commands run directly only after an explicit trusted allow or after a human approves that exact invocation; recipes and engine-managed templates are frozen and external scripts remain unfrozen.",
+  "version": "0.9.0",
+  "description": "A DeepSeek Harness local serial workflow runner with a per-conversation opt-in switch, ask-by-default command approval, snapshot verification for engine-managed templates, a single-line Run/Cancel console with per-command human approval, isolated native-agent execution and hot updates that preserve workspace recipes and products. Commands run directly only after an explicit trusted allow or after a human approves that exact invocation; recipes and engine-managed templates are frozen and external scripts remain unfrozen.",
   "license": "MIT",
   "author": "Generic Workflow contributors",
   "homepage": "https://github.com/JY129279/dsh-generic-workflow#readme",
@@ -54,7 +54,7 @@
   },
   "scripts": {
     "check": "node scripts/check.mjs",
-    "test": "node --test test/engine.test.mjs test/security-and-limits.test.mjs test/package-and-tool.test.mjs test/policy-observability.test.mjs test/cli.test.mjs test/subagent.test.mjs test/ui-update.test.mjs test/outputs.test.mjs test/chat-mode.test.mjs test/ui-runner.test.mjs test/client-chat-market.test.mjs",
+    "test": "node --test test/engine.test.mjs test/security-and-limits.test.mjs test/package-and-tool.test.mjs test/policy-observability.test.mjs test/cli.test.mjs test/subagent.test.mjs test/ui-update.test.mjs test/outputs.test.mjs test/chat-mode.test.mjs test/ui-runner.test.mjs test/client-chat-market.test.mjs test/session-switch.test.mjs",
     "demo": "node examples/demo.mjs",
     "benchmark": "node bench/benchmark.mjs",
     "release:pack": "node scripts/release-pack.mjs"

@@ -314,7 +314,7 @@ test('UI bridge: state -> validate/save via configEditor -> persisted config rea
     },
   }
   // Exercise the real 0.3.0 → 0.4.0 upgrade handshake even though this checkout is 0.4.0.
-  assert.equal(PLUGIN_VERSION, '0.8.0')
+  assert.equal(PLUGIN_VERSION, '0.9.0')
   const bridge = createUiBridge({ ctx, config: {}, fetchImpl, currentVersion: '0.3.0' })
   const initial = await bridge.getState()
   assert.equal(initial.ok, true)
@@ -434,6 +434,8 @@ test('registered authenticated routes expose only the scoped operations includin
   assert.deepEqual(byPath[UI_ROUTES.outputContent].methods, ['GET'])
   assert.deepEqual(byPath[UI_ROUTES.chatState].methods, ['GET'])
   assert.deepEqual(byPath[UI_ROUTES.chatToggle].methods, ['POST'])
+  assert.deepEqual(byPath[UI_ROUTES.sessionState].methods, ['GET'])
+  assert.deepEqual(byPath[UI_ROUTES.sessionToggle].methods, ['POST'])
   assert.deepEqual(byPath[UI_ROUTES.runConsole].methods, ['GET'])
   assert.deepEqual(byPath[UI_ROUTES.runStart].methods, ['POST'])
   assert.deepEqual(byPath[UI_ROUTES.runStatus].methods, ['GET'])
@@ -524,7 +526,7 @@ test('registered authenticated routes expose only the scoped operations includin
   assert.equal(badApproval.status, 400)
   assert.equal((await badApproval.json()).error.code, 'INVALID_JSON')
   await dispose()
-  assert.equal(disposed, 13, 'all thirteen routes dispose with the plugin effect')
+  assert.equal(disposed, 15, 'all fifteen routes dispose with the plugin effect')
 })
 
 test('browser Client module is a self-contained DSH lazy factory with real slot registration, bilingual copy and theme-token-only styling', async () => {
